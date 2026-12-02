@@ -624,8 +624,41 @@
 
         let counter = 0;
         let stage = null;
-        const UP_ANGLE = 40;
-        const DOWN_ANGLE = 160;
+        const UP_ANGLE = 45;
+        const DOWN_ANGLE = 155;
+
+        // 오인식 방지(어깨만 비출 때 카운트 방지)용 필터 설정
+        const MIN_VISIBILITY = 0.72;
+        const MIN_ARM_LENGTH = 0.06;
+        const SMOOTH_WINDOW = 4;
+        const REQUIRED_DOWN_FRAMES = 4;
+        const REQUIRED_UP_FRAMES = 3;
+        const MIN_CURL_DURATION_MS = 650;
+        const MIN_REP_COOLDOWN_MS = 800;
+
+        let angleHistory = [];
+        let downConfirmFrames = 0;
+        let upConfirmFrames = 0;
+        let downEnteredAt = 0;
+        let lastRepAt = 0;
+
+        function resetCurlTracking(reasonText) {
+            angleHistory = [];
+            downConfirmFrames = 0;
+            upConfirmFrames = 0;
+            stage = null;
+            progressEl.style.width = '0%';
+            angleEl.innerText = '--';
+            stageEl.innerText = reasonText || '--';
+            stageEl.className = "text-base sm:text-lg font-bold text-slate-400 mt-1";
+        }
+
+        function isPointVisibleInFrame(pt) {
+            return pt &&
+                (pt.visibility ?? 0) >= MIN_VISIBILITY &&
+                pt.x >= 0.04 && pt.x <= 0.96 &&
+                pt.y >= 0.04 && pt.y <= 0.96;
+        }
 
         // ================= UI 갱신 =================
         function renderAllUI() {
@@ -753,50 +786,91 @@
                     const elbow = landmarks[14];
                     const wrist = landmarks[16];
 
-                    if (shoulder && elbow && wrist &&
-                        (shoulder.visibility ?? 1) > 0.5 &&
-                        (elbow.visibility ?? 1) > 0.5 &&
-                        (wrist.visibility ?? 1) > 0.5) {
+                    const upperArmLen = (shoulder && elbow) ? Math.hypot(elbow.x - shoulder.x, elbow.y - shoulder.y) : 0;
+                    const forearmLen = (elbow && wrist) ? Math.hypot(wrist.x - elbow.x, wrist.y - elbow.y) : 0;
 
-                        const angle = calculateAngle(shoulder, elbow, wrist);
-                        angleEl.innerText = `${Math.round(angle)}°`;
+                    // 어깨·팔꿈치·손목 3개가 모두 화면 내부에 선명하게 들어오고 최소 팔 길이를 만족할 때만 인식
+                    const armReady = isPointVisibleInFrame(shoulder) &&
+                        isPointVisibleInFrame(elbow) &&
+                        isPointVisibleInFrame(wrist) &&
+                        upperArmLen >= MIN_ARM_LENGTH &&
+                        forearmLen >= MIN_ARM_LENGTH;
 
-                        let progress = ((DOWN_ANGLE - angle) / (DOWN_ANGLE - UP_ANGLE)) * 100;
+                    if (armReady) {
+                        const rawAngle = calculateAngle(shoulder, elbow, wrist);
+                        angleHistory.push(rawAngle);
+                        if (angleHistory.length > SMOOTH_WINDOW) angleHistory.shift();
+                        const smoothedAngle = angleHistory.reduce((a, b) => a + b, 0) / angleHistory.length;
+
+                        angleEl.innerText = `${Math.round(smoothedAngle)}°`;
+
+                        let progress = ((DOWN_ANGLE - smoothedAngle) / (DOWN_ANGLE - UP_ANGLE)) * 100;
                         progress = Math.max(0, Math.min(100, progress));
                         progressEl.style.width = `${progress}%`;
 
-                        if (angle > DOWN_ANGLE) {
-                            stage = "DOWN";
-                            stageEl.innerText = "DOWN";
-                            stageEl.className = "text-2xl font-bold text-amber-400 mt-1";
-                        }
-                        if (angle < UP_ANGLE && stage === "DOWN") {
-                            stage = "UP";
-                            counter++;
-                            counterEl.innerText = counter;
-                            stageEl.innerText = "UP";
-                            stageEl.className = "text-2xl font-bold text-emerald-400 mt-1";
+                        const now = performance.now();
 
-                            const earned = getPointsPerRep(state.weightKg);
-                            state.points += earned;
-                            state.totalVolume += Number(state.weightKg) || 0;
-                            saveState();
-                            renderAllUI();
-                            broadcastStateFromHost();
-                            showPointToast(earned, false);
-                            playBeep();
+                        // 1. 팔을 편 상태(DOWN)가 연속 프레임 유지되어야 확정
+                        if (smoothedAngle >= DOWN_ANGLE) {
+                            downConfirmFrames++;
+                            upConfirmFrames = 0;
+                            if (downConfirmFrames >= REQUIRED_DOWN_FRAMES && stage !== "DOWN") {
+                                stage = "DOWN";
+                                downEnteredAt = now;
+                                stageEl.innerText = "DOWN";
+                                stageEl.className = "text-2xl font-bold text-amber-400 mt-1";
+                            }
                         }
+                        // 2. DOWN 이후 수축(UP)이 연속 유지 + 최소 운동 시간 경과 시 1회 완료 인정
+                        else if (smoothedAngle <= UP_ANGLE && stage === "DOWN") {
+                            upConfirmFrames++;
+                            downConfirmFrames = 0;
+                            if (upConfirmFrames >= REQUIRED_UP_FRAMES &&
+                                (now - downEnteredAt) >= MIN_CURL_DURATION_MS &&
+                                (now - lastRepAt) >= MIN_REP_COOLDOWN_MS) {
+                                stage = "UP";
+                                lastRepAt = now;
+                                counter++;
+                                counterEl.innerText = counter;
+                                stageEl.innerText = "UP";
+                                stageEl.className = "text-2xl font-bold text-emerald-400 mt-1";
+
+                                const earned = getPointsPerRep(state.weightKg);
+                                state.points += earned;
+                                state.totalVolume += Number(state.weightKg) || 0;
+                                saveState();
+                                renderAllUI();
+                                broadcastStateFromHost();
+                                showPointToast(earned, false);
+                                playBeep();
+                            }
+                        } else {
+                            downConfirmFrames = 0;
+                            upConfirmFrames = 0;
+                        }
+                    } else {
+                        // 팔 전체가 안 보이면 상태를 초기화하여 멋대로 카운트되는 현상 차단
+                        resetCurlTracking("팔 전체 비춤");
                     }
 
                     if (typeof drawConnectors === 'function' && typeof POSE_CONNECTIONS !== 'undefined') {
-                        drawConnectors(canvasCtx, landmarks, POSE_CONNECTIONS, { color: '#00FFC8', lineWidth: 4 });
+                        drawConnectors(canvasCtx, landmarks, POSE_CONNECTIONS, {
+                            color: armReady ? '#00FFC8' : '#64748B',
+                            lineWidth: armReady ? 4 : 2
+                        });
                     }
                     if (typeof drawLandmarks === 'function') {
-                        const targetPoints = [shoulder, elbow, wrist].filter(Boolean);
+                        const targetPoints = [shoulder, elbow, wrist].filter(pt => isPointVisibleInFrame(pt));
                         if (targetPoints.length > 0) {
-                            drawLandmarks(canvasCtx, targetPoints, { color: '#FF0055', lineWidth: 2, radius: 6 });
+                            drawLandmarks(canvasCtx, targetPoints, {
+                                color: armReady ? '#FF0055' : '#F59E0B',
+                                lineWidth: 2,
+                                radius: 6
+                            });
                         }
                     }
+                } else {
+                    resetCurlTracking("사람 미감지");
                 }
             } catch (e) {
                 console.error("onResults error:", e);
@@ -836,8 +910,8 @@
                     poseInstance.setOptions({
                         modelComplexity: 0,
                         smoothLandmarks: true,
-                        minDetectionConfidence: 0.5,
-                        minTrackingConfidence: 0.5
+                        minDetectionConfidence: 0.7,
+                        minTrackingConfidence: 0.7
                     });
                     poseInstance.onResults(onResults);
                 }
@@ -1226,6 +1300,7 @@
             state.orders = [];
             counter = 0;
             counterEl.innerText = '0';
+            resetCurlTracking('--');
             saveState();
             renderAllUI();
             if (!isGuestMode) broadcastStateFromHost();
