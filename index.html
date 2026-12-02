@@ -8,9 +8,11 @@
     <!-- MediaPipe -->
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
-    <!-- QR 생성 & 스캔 라이브러리 -->
+    <!-- QR 생성 & 스캔 -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" crossorigin="anonymous"></script>
+    <!-- 기기 간 실시간 포인트 동기화 (PeerJS WebRTC) -->
+    <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js" crossorigin="anonymous"></script>
     <style>
         #mirror-layer {
             transform: scaleX(-1);
@@ -123,7 +125,7 @@
                 5kg · +20P/회
             </div>
 
-            <!-- 포인트 적립 팝업 레이어 -->
+            <!-- 포인트 적립/차감 팝업 레이어 -->
             <div id="toast-layer" class="absolute inset-0 pointer-events-none"></div>
 
             <!-- 로딩/오류 오버레이 -->
@@ -133,10 +135,10 @@
             </div>
         </div>
 
-        <!-- 하단 바로가기 버튼 -->
+        <!-- 하단 연동 상태 & QR 바로가기 -->
         <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-2xl p-3">
-            <div class="text-xs text-slate-300">
-                💡 모은 포인트로 <strong class="text-amber-400">QR코드</strong>를 찍어 프로틴을 할인받거나 무료 구매하세요!
+            <div id="host-sync-status" class="text-xs text-slate-300">
+                📡 실시간 QR 연동 준비 중...
             </div>
             <div class="flex gap-2">
                 <button onclick="openSyncQRModal()" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-400 text-slate-950 hover:bg-amber-300 transition">
@@ -152,7 +154,15 @@
     <!-- ==================== 2. 프로틴 스토어 섹션 ==================== -->
     <main id="section-shop" class="hidden w-full max-w-2xl flex-col gap-4 mt-2">
 
-        <!-- QR에서 포인트 불러옴 안내 배너 -->
+        <!-- 실시간 기기 연동 상태 바 (핸드폰 QR 접속 시 표시) -->
+        <div id="guest-sync-bar" class="hidden bg-slate-900 border border-slate-700 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+            <div id="guest-sync-text" class="text-xs font-semibold text-amber-300">🟡 운동 기기와 연결 중...</div>
+            <button onclick="requestSyncFromHost()" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 hover:bg-sky-400 transition">
+                🔄 포인트 새로고침
+            </button>
+        </div>
+
+        <!-- QR에서 포인트 불러옴 / 차감 안내 배너 -->
         <div id="qr-import-banner" class="hidden bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 rounded-xl p-3 text-sm font-medium"></div>
 
         <!-- 포인트 지갑 카드 -->
@@ -164,7 +174,7 @@
                         <span id="shop-points-val" class="text-4xl font-black text-amber-400">0 P</span>
                         <span id="shop-won-val" class="text-sm text-slate-400">(최대 0원 할인)</span>
                     </div>
-                    <p class="text-[11px] text-slate-400 mt-1">※ 1P = 10원 할인 · 운동 1회 완료 시 자동 적립됩니다.</p>
+                    <p class="text-[11px] text-slate-400 mt-1">※ 1P = 10원 할인 · 운동 기기와 실시간으로 포인트가 연동됩니다.</p>
                 </div>
                 <div class="flex flex-col gap-1.5">
                     <button onclick="openScannerModal()" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-sky-500 text-slate-950 hover:bg-sky-400 transition">
@@ -251,7 +261,7 @@
                     <span id="m-orig-price" class="font-bold text-white">0원</span>
                 </div>
                 <div class="flex justify-between">
-                    <span class="text-slate-400">보유 포인트</span>
+                    <span class="text-slate-400">현재 보유 포인트</span>
                     <span id="m-my-points" class="font-bold text-amber-400">0 P</span>
                 </div>
             </div>
@@ -259,7 +269,7 @@
             <label class="block text-xs font-bold text-slate-300 mb-1.5">
                 사용할 포인트 선택 (1P = 10원 할인)
             </label>
-            <input id="m-point-slider" type="range" min="0" max="0" step="10" value="0" oninput="updateCheckoutCalc()"
+            <input id="m-point-slider" type="range" min="0" max="0" step="1" value="0" oninput="updateCheckoutCalc()"
                 class="w-full accent-amber-400 cursor-pointer">
 
             <div class="flex justify-between items-center mt-2 mb-4 gap-2">
@@ -269,18 +279,24 @@
                     <button onclick="setModalPointsRatio(1)" class="px-2 py-1 rounded bg-amber-500/20 text-xs font-bold text-amber-300 hover:bg-amber-500/30">최대 사용</button>
                 </div>
                 <div class="text-sm font-bold text-amber-400">
-                    <span id="m-use-points">0</span> P 사용 (-<span id="m-discount-won">0</span>원)
+                    <span id="m-use-points">0</span> P 차감 (-<span id="m-discount-won">0</span>원)
                 </div>
             </div>
 
-            <div class="bg-slate-800/80 rounded-xl p-3 flex justify-between items-center mb-4">
-                <span class="text-sm font-bold text-slate-200">최종 결제 금액</span>
-                <span id="m-final-price" class="text-2xl font-black text-emerald-400">0원</span>
+            <div class="bg-slate-800/80 rounded-xl p-3 space-y-1.5 mb-4">
+                <div class="flex justify-between items-center">
+                    <span class="text-sm font-bold text-slate-200">최종 결제 금액</span>
+                    <span id="m-final-price" class="text-2xl font-black text-emerald-400">0원</span>
+                </div>
+                <div class="flex justify-between items-center text-xs text-slate-400">
+                    <span>구매 후 남는 포인트</span>
+                    <span id="m-remain-points" class="font-bold text-amber-300">0 P</span>
+                </div>
             </div>
 
             <button id="m-confirm-btn" onclick="confirmPurchase()"
                 class="w-full py-3 rounded-xl font-extrabold text-slate-950 bg-emerald-500 hover:bg-emerald-400 transition">
-                포인트 적용 & QR 쿠폰 발급하기
+                포인트 차감 & QR 쿠폰 발급하기
             </button>
         </div>
     </div>
@@ -330,7 +346,6 @@
     </div>
 
     <script>
-        // 예기치 못한 JS 오류가 나면 화면에 바로 표시
         window.addEventListener('error', function (event) {
             const msgEl = document.getElementById('status-msg');
             const spinEl = document.getElementById('spinner');
@@ -342,7 +357,7 @@
         });
 
         // ================= 데이터 & 상태 관리 =================
-        const STORAGE_KEY = 'bicep_curl_protein_v1';
+        const STORAGE_KEY = 'bicep_curl_protein_v2';
         const PRODUCTS = [
             { id: 'shake', name: '초코 프로틴 쉐이크 330ml', price: 3500, fullPoints: 350, desc: '단백질 25g · 운동 직후 빠른 흡수', badge: '인기' },
             { id: 'bar', name: '크런치 프로틴 바', price: 2500, fullPoints: 250, desc: '단백질 20g · 저당 초코맛', badge: '간편' },
@@ -350,24 +365,39 @@
             { id: 'wpi', name: '프리미엄 WPI 프로틴 2kg', price: 69000, fullPoints: 6900, desc: '유당 제거 분리유청 · 순도 90%', badge: '프리미엄' }
         ];
 
+        function generateRoomId() {
+            return 'gl-' + Math.random().toString(36).slice(2, 8);
+        }
+
         let state = {
             points: 0,
             weightKg: 5,
             totalVolume: 0,
-            orders: []
+            orders: [],
+            roomId: '',
+            linkedRoom: '',
+            pendingPurchases: []
         };
 
         function loadState() {
             try {
-                const raw = localStorage.getItem(STORAGE_KEY);
+                const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('bicep_curl_protein_v1');
                 if (raw) {
                     const parsed = JSON.parse(raw);
                     state.points = Number(parsed.points) || 0;
                     state.weightKg = Number(parsed.weightKg ?? 5);
                     state.totalVolume = Number(parsed.totalVolume) || 0;
                     state.orders = Array.isArray(parsed.orders) ? parsed.orders : [];
+                    state.roomId = typeof parsed.roomId === 'string' && parsed.roomId ? parsed.roomId : generateRoomId();
+                    state.linkedRoom = typeof parsed.linkedRoom === 'string' ? parsed.linkedRoom : '';
+                    state.pendingPurchases = Array.isArray(parsed.pendingPurchases) ? parsed.pendingPurchases : [];
+                } else {
+                    state.roomId = generateRoomId();
                 }
-            } catch (e) {}
+            } catch (e) {
+                state.roomId = state.roomId || generateRoomId();
+            }
+            saveState();
         }
 
         function saveState() {
@@ -379,6 +409,203 @@
         function getPointsPerRep(weight) {
             return 10 + Math.round((Number(weight) || 0) * 2);
         }
+
+        // ================= 기기 간 실시간 P2P 동기화 (아이패드 <-> 핸드폰) =================
+        let hostPeer = null;
+        let hostConnections = [];
+        let guestPeer = null;
+        let guestConn = null;
+        let isGuestMode = false;
+
+        function updateHostSyncUI() {
+            const el = document.getElementById('host-sync-status');
+            if (!el) return;
+            const activeCount = hostConnections.filter(c => c.open).length;
+            if (activeCount > 0) {
+                el.innerHTML = `<span class="text-emerald-400 font-bold">🟢 핸드폰 ${activeCount}대 실시간 연동 중</span> (구매 시 즉시 차감)`;
+            } else if (hostPeer && hostPeer.id) {
+                el.innerHTML = `📡 <strong class="text-amber-300">QR 연동 대기 중</strong> · 폰으로 QR을 찍으면 실시간 동기화됩니다.`;
+            } else {
+                el.innerHTML = `💡 모은 포인트로 <strong class="text-amber-400">QR코드</strong>를 찍어 프로틴을 할인/구매하세요!`;
+            }
+        }
+
+        function updateGuestSyncUI(status, text) {
+            const bar = document.getElementById('guest-sync-bar');
+            const label = document.getElementById('guest-sync-text');
+            if (!bar || !label) return;
+            bar.classList.remove('hidden');
+            label.innerText = text;
+            if (status === 'connected') {
+                label.className = 'text-xs font-bold text-emerald-400';
+            } else if (status === 'connecting') {
+                label.className = 'text-xs font-semibold text-amber-300';
+            } else {
+                label.className = 'text-xs font-semibold text-rose-400';
+            }
+        }
+
+        function initHostPeer() {
+            if (isGuestMode || typeof Peer === 'undefined') {
+                updateHostSyncUI();
+                return;
+            }
+            if (hostPeer && !hostPeer.destroyed) return;
+
+            hostPeer = new Peer(state.roomId);
+
+            hostPeer.on('open', () => {
+                updateHostSyncUI();
+            });
+
+            hostPeer.on('connection', (conn) => {
+                hostConnections.push(conn);
+                conn.on('open', () => {
+                    updateHostSyncUI();
+                    sendStateToConn(conn);
+                });
+                conn.on('data', (msg) => {
+                    handleHostMessage(conn, msg);
+                });
+                conn.on('close', () => {
+                    hostConnections = hostConnections.filter(c => c !== conn);
+                    updateHostSyncUI();
+                });
+                conn.on('error', () => {
+                    hostConnections = hostConnections.filter(c => c !== conn);
+                    updateHostSyncUI();
+                });
+            });
+
+            hostPeer.on('error', (err) => {
+                if (err.type === 'unavailable-id') {
+                    state.roomId = generateRoomId();
+                    saveState();
+                    try { hostPeer.destroy(); } catch (e) {}
+                    hostPeer = null;
+                    setTimeout(initHostPeer, 300);
+                } else {
+                    updateHostSyncUI();
+                }
+            });
+        }
+
+        function sendStateToConn(conn) {
+            if (conn && conn.open) {
+                conn.send({
+                    type: 'STATE',
+                    points: state.points,
+                    totalVolume: state.totalVolume,
+                    orders: state.orders
+                });
+            }
+        }
+
+        function broadcastStateFromHost() {
+            hostConnections.forEach(c => sendStateToConn(c));
+        }
+
+        function handleHostMessage(conn, msg) {
+            if (!msg || typeof msg !== 'object') return;
+            if (msg.type === 'REQUEST_STATE') {
+                sendStateToConn(conn);
+            } else if (msg.type === 'PURCHASE') {
+                const code = msg.order && msg.order.code;
+                const already = code && state.orders.some(o => o.code === code);
+                if (!already) {
+                    const deduct = Math.min(state.points, Math.max(0, Number(msg.used) || 0));
+                    state.points -= deduct;
+                    if (msg.order) {
+                        state.orders.unshift(msg.order);
+                    }
+                    saveState();
+                    renderAllUI();
+                    showPointToast(-deduct, true);
+                }
+                broadcastStateFromHost();
+            }
+        }
+
+        function connectGuestPeer(roomId) {
+            if (!roomId || typeof Peer === 'undefined') return;
+            isGuestMode = true;
+            state.linkedRoom = roomId;
+            saveState();
+            updateGuestSyncUI('connecting', '🟡 아이패드와 실시간 연결 중...');
+
+            if (guestPeer && !guestPeer.destroyed) {
+                try { guestPeer.destroy(); } catch (e) {}
+            }
+
+            guestPeer = new Peer();
+            guestPeer.on('open', () => {
+                const conn = guestPeer.connect(roomId, { reliable: true });
+                guestConn = conn;
+
+                conn.on('open', () => {
+                    updateGuestSyncUI('connected', '🟢 아이패드와 실시간 연동됨 (자동 갱신)');
+                    flushPendingPurchases();
+                    conn.send({ type: 'REQUEST_STATE' });
+                });
+
+                conn.on('data', (msg) => {
+                    if (msg && msg.type === 'STATE') {
+                        state.points = Math.max(0, Number(msg.points) || 0);
+                        state.totalVolume = Number(msg.totalVolume) || 0;
+                        if (Array.isArray(msg.orders)) {
+                            state.orders = msg.orders;
+                        }
+                        saveState();
+                        renderAllUI();
+                    }
+                });
+
+                conn.on('close', () => {
+                    updateGuestSyncUI('error', '🔴 아이패드 연결 끊김 (새로고침 버튼을 눌러주세요)');
+                });
+                conn.on('error', () => {
+                    updateGuestSyncUI('error', '🔴 아이패드 연결 오류 (아이패드 화면이 켜져 있어야 합니다)');
+                });
+            });
+
+            guestPeer.on('error', () => {
+                updateGuestSyncUI('error', '🔴 아이패드와 연결할 수 없습니다 (아이패드가 켜져 있는지 확인하세요)');
+            });
+        }
+
+        function flushPendingPurchases() {
+            if (!guestConn || !guestConn.open || !state.pendingPurchases.length) return;
+            while (state.pendingPurchases.length > 0) {
+                const item = state.pendingPurchases.shift();
+                guestConn.send({ type: 'PURCHASE', used: item.used, order: item.order });
+            }
+            saveState();
+        }
+
+        function requestSyncFromHost() {
+            const room = state.linkedRoom || new URLSearchParams(window.location.search).get('room');
+            if (!room) {
+                renderAllUI();
+                showShopBanner('ℹ️ 연동된 운동 기기 정보가 없어 현재 기기 포인트만 표시합니다.');
+                return;
+            }
+            if (guestConn && guestConn.open) {
+                updateGuestSyncUI('connecting', '🔄 최신 포인트 불러오는 중...');
+                guestConn.send({ type: 'REQUEST_STATE' });
+                setTimeout(() => {
+                    if (guestConn && guestConn.open) {
+                        updateGuestSyncUI('connected', '🟢 아이패드와 실시간 연동됨 (최신 갱신 완료)');
+                    }
+                }, 400);
+            } else {
+                connectGuestPeer(room);
+            }
+        }
+
+        window.addEventListener('beforeunload', () => {
+            try { if (hostPeer) hostPeer.destroy(); } catch (e) {}
+            try { if (guestPeer) guestPeer.destroy(); } catch (e) {}
+        });
 
         // ================= DOM 요소 =================
         const containerEl = document.getElementById('video-container');
@@ -424,6 +651,13 @@
 
             renderProducts();
             renderOrders();
+            updateHostSyncUI();
+        }
+
+        function showShopBanner(msg) {
+            const banner = document.getElementById('qr-import-banner');
+            banner.innerText = msg;
+            banner.classList.remove('hidden');
         }
 
         function setWeight(kg) {
@@ -439,10 +673,15 @@
             renderAllUI();
         }
 
-        function showPointToast(earned) {
+        function showPointToast(amount, isDeduct) {
             const el = document.createElement('div');
-            el.className = 'point-toast-anim absolute left-1/2 top-1/2 px-4 py-2 rounded-full bg-amber-400 text-slate-950 font-black text-lg shadow-xl';
-            el.innerText = `+${earned} P 적립!`;
+            if (isDeduct) {
+                el.className = 'point-toast-anim absolute left-1/2 top-1/2 px-4 py-2 rounded-full bg-rose-500 text-white font-black text-base shadow-xl whitespace-nowrap';
+                el.innerText = `🥤 구매 사용 ${amount} P 차감!`;
+            } else {
+                el.className = 'point-toast-anim absolute left-1/2 top-1/2 px-4 py-2 rounded-full bg-amber-400 text-slate-950 font-black text-lg shadow-xl whitespace-nowrap';
+                el.innerText = `+${amount} P 적립!`;
+            }
             toastLayerEl.appendChild(el);
             setTimeout(() => el.remove(), 1250);
         }
@@ -543,7 +782,8 @@
                             state.totalVolume += Number(state.weightKg) || 0;
                             saveState();
                             renderAllUI();
-                            showPointToast(earned);
+                            broadcastStateFromHost();
+                            showPointToast(earned, false);
                             playBeep();
                         }
                     }
@@ -664,6 +904,7 @@
                 secWorkout.classList.remove('hidden');
                 btnWorkout.className = "px-3.5 py-2 rounded-lg text-sm font-bold bg-emerald-500 text-slate-950 transition";
                 btnShop.className = "px-3.5 py-2 rounded-lg text-sm font-bold text-slate-300 hover:text-white transition flex items-center gap-1.5";
+                if (!isGuestMode) initHostPeer();
                 startWorkoutCamera();
             }
             renderAllUI();
@@ -732,8 +973,8 @@
             const maxUsable = Math.min(state.points, product.fullPoints);
             const slider = document.getElementById('m-point-slider');
             slider.max = maxUsable;
-            slider.step = 10;
-            slider.value = fullBuyMode ? maxUsable : Math.floor(maxUsable / 10) * 10;
+            slider.step = 1;
+            slider.value = maxUsable;
 
             document.getElementById('m-badge').innerText = product.badge;
             document.getElementById('m-name').innerText = product.name;
@@ -751,25 +992,26 @@
         function setModalPointsRatio(ratio) {
             if (!activeProduct) return;
             const maxUsable = Math.min(state.points, activeProduct.fullPoints);
-            const target = Math.floor((maxUsable * ratio) / 10) * 10;
-            document.getElementById('m-point-slider').value = target;
+            document.getElementById('m-point-slider').value = Math.floor(maxUsable * ratio);
             updateCheckoutCalc();
         }
 
         function updateCheckoutCalc() {
             if (!activeProduct) return;
-            const used = Number(document.getElementById('m-point-slider').value) || 0;
+            const used = Math.min(state.points, Number(document.getElementById('m-point-slider').value) || 0);
             const discountWon = Math.min(activeProduct.price, used * 10);
             const finalPrice = Math.max(0, activeProduct.price - discountWon);
+            const remain = Math.max(0, state.points - used);
 
             document.getElementById('m-use-points').innerText = used.toLocaleString();
             document.getElementById('m-discount-won').innerText = discountWon.toLocaleString();
             document.getElementById('m-final-price').innerText = finalPrice === 0 ? '0원 (무료!)' : `${finalPrice.toLocaleString()}원`;
+            document.getElementById('m-remain-points').innerText = `${remain.toLocaleString()} P`;
         }
 
         function confirmPurchase() {
             if (!activeProduct) return;
-            const used = Number(document.getElementById('m-point-slider').value) || 0;
+            const used = Math.min(state.points, Math.max(0, Number(document.getElementById('m-point-slider').value) || 0));
             if (used > state.points) {
                 alert('보유 포인트가 부족합니다.');
                 return;
@@ -777,16 +1019,31 @@
             const discountWon = Math.min(activeProduct.price, used * 10);
             const finalPrice = Math.max(0, activeProduct.price - discountWon);
             const code = 'PRO-' + Math.floor(1000 + Math.random() * 9000);
-
-            state.points -= used;
-            state.orders.unshift({
+            const order = {
                 id: activeProduct.id,
                 name: activeProduct.name,
                 used,
                 finalPrice,
                 code,
                 at: new Date().toISOString()
-            });
+            };
+
+            state.points -= used;
+            state.orders.unshift(order);
+
+            if (isGuestMode) {
+                if (guestConn && guestConn.open) {
+                    guestConn.send({ type: 'PURCHASE', used, order });
+                    showShopBanner(`✅ ${used.toLocaleString()} P가 차감되었고 아이패드에도 반영되었습니다! (남은 포인트: ${state.points.toLocaleString()} P)`);
+                } else {
+                    state.pendingPurchases.push({ used, order });
+                    showShopBanner(`✅ ${used.toLocaleString()} P가 차감되었습니다! (아이패드와 연결되면 자동 반영됩니다)`);
+                }
+            } else {
+                broadcastStateFromHost();
+                showShopBanner(`✅ ${used.toLocaleString()} P가 차감되었습니다! (남은 포인트: ${state.points.toLocaleString()} P)`);
+            }
+
             saveState();
             renderAllUI();
             closeCheckoutModal();
@@ -826,12 +1083,13 @@
         }
 
         function openSyncQRModal() {
-            const url = `${getBaseUrl()}?tab=shop&pts=${state.points}`;
+            const room = isGuestMode ? state.linkedRoom : state.roomId;
+            const url = `${getBaseUrl()}?tab=shop&room=${encodeURIComponent(room)}&pts=${state.points}`;
             renderQR(
                 url,
                 '📱 스마트폰 프로틴 샵 QR',
-                '스마트폰으로 찍으면 현재 포인트가 담긴 프로틴 할인/구매 웹이 열립니다.',
-                `현재 포인트: ${state.points.toLocaleString()} P`
+                '스마트폰으로 찍으면 실시간 연동된 프로틴 할인/구매 웹이 열립니다.',
+                `현재 포인트: ${state.points.toLocaleString()} P · 연동코드: ${room}`
             );
         }
 
@@ -842,7 +1100,7 @@
                 url,
                 finalPrice === 0 ? '🎉 포인트 무료 교환 QR' : '🏷️ 포인트 할인 결제 QR',
                 `${product ? product.name : '프로틴'} 쿠폰입니다. 스캔 시 확인증이 열립니다.`,
-                `코드: ${code} · 최종 결제: ${finalPrice.toLocaleString()}원`
+                `코드: ${code} · 사용: ${used.toLocaleString()}P · 결제: ${finalPrice.toLocaleString()}원`
             );
         }
 
@@ -949,7 +1207,8 @@
         }
 
         function exitReceipt(targetTab) {
-            window.history.replaceState({}, '', getBaseUrl());
+            const roomParam = state.linkedRoom ? `?tab=${targetTab}&room=${encodeURIComponent(state.linkedRoom)}` : '';
+            window.history.replaceState({}, '', `${getBaseUrl()}${roomParam}`);
             switchTab(targetTab);
         }
 
@@ -957,6 +1216,7 @@
             state.points += amount;
             saveState();
             renderAllUI();
+            if (!isGuestMode) broadcastStateFromHost();
         }
 
         function resetAllData() {
@@ -968,6 +1228,7 @@
             counterEl.innerText = '0';
             saveState();
             renderAllUI();
+            if (!isGuestMode) broadcastStateFromHost();
         }
 
         // ================= 초기 실행 =================
@@ -976,8 +1237,10 @@
                 loadState();
                 const params = new URLSearchParams(window.location.search);
                 const tab = params.get('tab');
+                const room = params.get('room');
 
                 if (tab === 'receipt') {
+                    if (state.linkedRoom) connectGuestPeer(state.linkedRoom);
                     renderAllUI();
                     showReceiptView(params);
                     return;
@@ -988,14 +1251,22 @@
                         const imported = Math.max(0, parseInt(params.get('pts'), 10) || 0);
                         state.points = imported;
                         saveState();
-                        const banner = document.getElementById('qr-import-banner');
-                        banner.innerText = `📱 QR코드에서 ${imported.toLocaleString()} P를 불러왔습니다! 원하는 프로틴을 선택해 할인/구매해 보세요.`;
-                        banner.classList.remove('hidden');
+                        showShopBanner(`📱 QR코드에서 ${imported.toLocaleString()} P를 불러왔습니다! 원하는 프로틴을 선택해 할인/구매해 보세요.`);
+                    }
+                    // 새로고침 시 예전 pts 값으로 되돌아가지 않도록 URL에서 pts 제거
+                    const cleanUrl = room
+                        ? `${getBaseUrl()}?tab=shop&room=${encodeURIComponent(room)}`
+                        : `${getBaseUrl()}?tab=shop`;
+                    window.history.replaceState({}, '', cleanUrl);
+
+                    if (room) {
+                        connectGuestPeer(room);
                     }
                     switchTab('shop');
                     return;
                 }
 
+                initHostPeer();
                 renderAllUI();
                 startWorkoutCamera();
             } catch (err) {
