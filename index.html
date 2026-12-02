@@ -11,10 +11,10 @@
     <!-- QR 생성 & 스캔 -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" crossorigin="anonymous"></script>
-    <!-- 기기 간 실시간 포인트 동기화 (PeerJS WebRTC) -->
+    <!-- 기기 간 실시간 영상/데이터 동기화 (PeerJS WebRTC) -->
     <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js" crossorigin="anonymous"></script>
     <style>
-        #mirror-layer {
+        #mirror-layer, #monitor-mirror-layer.mirrored {
             transform: scaleX(-1);
         }
         @keyframes popFloat {
@@ -34,22 +34,26 @@
     <header class="w-full max-w-2xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 my-2">
         <div>
             <h1 class="text-2xl font-extrabold text-emerald-400">💪 AI Bicep Curl & Protein</h1>
-            <p class="text-slate-400 text-xs mt-0.5">이두 컬 1회마다 포인트를 모아 프로틴을 할인/구매하세요!</p>
+            <p class="text-slate-400 text-xs mt-0.5">아이패드 송출 · PC 모니터링 · QR 프로틴 포인트 샵</p>
         </div>
-        <div class="flex bg-slate-900 p-1 rounded-xl border border-slate-800 self-start sm:self-auto">
+        <div class="flex flex-wrap bg-slate-900 p-1 rounded-xl border border-slate-800 self-start sm:self-auto gap-1">
             <button id="tab-btn-workout" onclick="switchTab('workout')"
-                class="px-3.5 py-2 rounded-lg text-sm font-bold bg-emerald-500 text-slate-950 transition">
-                🏋️ 운동 카운터
+                class="px-3 py-2 rounded-lg text-xs sm:text-sm font-bold bg-emerald-500 text-slate-950 transition">
+                🏋️ 운동
+            </button>
+            <button id="tab-btn-monitor" onclick="switchTab('monitor')"
+                class="px-3 py-2 rounded-lg text-xs sm:text-sm font-bold text-slate-300 hover:text-white transition">
+                🖥️ PC 모니터
             </button>
             <button id="tab-btn-shop" onclick="switchTab('shop')"
-                class="px-3.5 py-2 rounded-lg text-sm font-bold text-slate-300 hover:text-white transition flex items-center gap-1.5">
-                🥤 프로틴 스토어
+                class="px-3 py-2 rounded-lg text-xs sm:text-sm font-bold text-slate-300 hover:text-white transition flex items-center gap-1.5">
+                🥤 스토어
                 <span id="nav-points-badge" class="bg-amber-400 text-slate-950 text-xs px-1.5 py-0.5 rounded-full font-extrabold">0P</span>
             </button>
         </div>
     </header>
 
-    <!-- ==================== 1. 운동 카운터 섹션 ==================== -->
+    <!-- ==================== 1. 운동 카운터 섹션 (아이패드 송출용) ==================== -->
     <main id="section-workout" class="w-full max-w-2xl flex flex-col gap-3 mt-2">
 
         <!-- 스탯 4칸 -->
@@ -129,32 +133,116 @@
             <div id="toast-layer" class="absolute inset-0 pointer-events-none"></div>
 
             <!-- 로딩/오류 오버레이 -->
-            <div id="loading" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900 bg-opacity-85 p-4 text-center">
+            <div id="loading" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900 bg-opacity-90 p-5 text-center gap-3">
                 <div id="spinner" class="w-10 h-10 border-4 border-emerald-400 border-t-transparent rounded-full animate-spin"></div>
-                <p id="status-msg" class="mt-4 text-emerald-400 font-medium">카메라 연결 중...</p>
+                <p id="status-msg" class="text-emerald-400 font-medium">카메라 연결 중...</p>
+                <button id="no-cam-monitor-btn" onclick="switchTab('monitor')"
+                    class="hidden px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-sky-500 text-slate-950 hover:bg-sky-400 transition">
+                    🖥️ 웹캠이 없나요? 아이패드 화면 PC로 받아보기
+                </button>
             </div>
         </div>
 
-        <!-- 하단 연동 상태 & QR 바로가기 -->
-        <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-2xl p-3">
-            <div id="host-sync-status" class="text-xs text-slate-300">
-                📡 실시간 QR 연동 준비 중...
+        <!-- 하단 송출 코드 & QR 바로가기 -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+            <div class="space-y-1">
+                <div class="flex items-center gap-2">
+                    <span class="text-xs text-slate-400">PC/폰 연동 코드:</span>
+                    <span id="host-room-code-badge" class="px-2.5 py-0.5 rounded-md bg-slate-800 border border-sky-500/40 font-mono text-sm font-black text-sky-400 tracking-wider">-----</span>
+                </div>
+                <div id="host-sync-status" class="text-xs text-slate-300">
+                    📡 실시간 송출 준비 중...
+                </div>
             </div>
-            <div class="flex gap-2">
-                <button onclick="openSyncQRModal()" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-400 text-slate-950 hover:bg-amber-300 transition">
-                    📱 내 포인트 QR 띄우기
+            <div class="flex flex-wrap gap-2">
+                <button onclick="openMonitorQRModal()" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 hover:bg-sky-400 transition">
+                    🖥️ PC로 화면 송출 QR
                 </button>
-                <button onclick="switchTab('shop')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition">
-                    🥤 프로틴 샵 가기
+                <button onclick="openSyncQRModal()" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-400 text-slate-950 hover:bg-amber-300 transition">
+                    📱 포인트 샵 QR
                 </button>
             </div>
         </div>
     </main>
 
-    <!-- ==================== 2. 프로틴 스토어 섹션 ==================== -->
+    <!-- ==================== 2. PC 모니터 섹션 (아이패드 송출 화면 수신) ==================== -->
+    <main id="section-monitor" class="hidden w-full max-w-2xl flex-col gap-3 mt-2">
+
+        <!-- 연결 컨트롤 바 -->
+        <section class="bg-slate-900 border border-sky-500/30 rounded-2xl p-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-base font-extrabold text-sky-400">🖥️ 아이패드 화면 실시간 수신 (PC 모니터)</h2>
+                    <p id="monitor-status-text" class="text-xs text-slate-400 mt-0.5">아이패드 화면 아래에 표시된 5자리 연동 코드를 입력하세요.</p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <input id="monitor-code-input" type="text" maxlength="20" placeholder="코드 입력 (예: 48291)"
+                        class="w-36 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm font-mono font-bold text-sky-300 focus:outline-none focus:border-sky-400">
+                    <button onclick="connectMonitorFromInput()"
+                        class="px-3.5 py-2 rounded-xl text-xs font-extrabold bg-sky-500 text-slate-950 hover:bg-sky-400 transition whitespace-nowrap">
+                        📡 연결하기
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- 아이패드 실시간 스탯 4칸 -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div class="bg-slate-900 p-3 rounded-xl text-center border border-slate-800">
+                <span class="text-[11px] font-semibold text-slate-400 uppercase">횟수 (Reps)</span>
+                <div id="mon-counter-val" class="text-3xl font-black text-emerald-400 mt-0.5">0</div>
+            </div>
+            <div class="bg-slate-900 p-3 rounded-xl text-center border border-slate-800">
+                <span class="text-[11px] font-semibold text-slate-400 uppercase">단계 (Stage)</span>
+                <div id="mon-stage-val" class="text-xl font-bold text-amber-400 mt-1">--</div>
+            </div>
+            <div class="bg-slate-900 p-3 rounded-xl text-center border border-slate-800">
+                <span class="text-[11px] font-semibold text-slate-400 uppercase">현재 각도</span>
+                <div id="mon-angle-val" class="text-2xl font-bold text-sky-400 mt-1">--</div>
+            </div>
+            <div class="bg-slate-900 p-3 rounded-xl text-center border border-amber-500/40">
+                <span class="text-[11px] font-semibold text-amber-300 uppercase">보유 포인트</span>
+                <div id="mon-points-val" class="text-2xl font-black text-amber-400 mt-1">0 P</div>
+            </div>
+        </div>
+
+        <!-- 수신 영상 & 관절 오버레이 -->
+        <div id="monitor-container" class="relative w-full bg-black rounded-2xl overflow-hidden shadow-2xl aspect-[4/3] flex items-center justify-center border border-slate-800">
+            <div id="monitor-mirror-layer" class="mirrored relative w-full h-full">
+                <video id="monitor-video" class="w-full h-full block" autoplay muted playsinline></video>
+                <canvas id="monitor-canvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+            </div>
+
+            <!-- 수신 배지 -->
+            <div id="mon-live-badge" class="absolute top-3 left-3 px-3 py-1 rounded-full text-xs font-bold bg-slate-900/80 text-slate-300 border border-slate-700 backdrop-blur">
+                연결 대기 중
+            </div>
+
+            <!-- 거울 모드 토글 & 재요청 -->
+            <div class="absolute top-3 right-3 flex gap-1.5">
+                <button onclick="toggleMonitorMirror()" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-900/80 text-slate-200 border border-slate-700 hover:border-sky-400">
+                    🪞 좌우반전
+                </button>
+                <button onclick="requestMonitorStreamAgain()" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-900/80 text-sky-300 border border-slate-700 hover:border-sky-400">
+                    🔄 영상 재연결
+                </button>
+            </div>
+
+            <!-- 대기 오버레이 -->
+            <div id="monitor-waiting" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/90 p-6 text-center gap-2">
+                <div class="text-3xl">📺</div>
+                <p id="monitor-waiting-msg" class="text-sm font-semibold text-slate-300">
+                    아이패드의 <span class="text-sky-400 font-bold">5자리 연동 코드</span>를 위 입력창에 넣고 연결하기를 누르세요.
+                </p>
+                <p class="text-xs text-slate-500">아이패드에서 운동 탭이 열려 있고 카메라가 켜져 있어야 영상이 송출됩니다.</p>
+            </div>
+        </div>
+    </main>
+
+    <!-- ==================== 3. 프로틴 스토어 섹션 ==================== -->
     <main id="section-shop" class="hidden w-full max-w-2xl flex-col gap-4 mt-2">
 
-        <!-- 실시간 기기 연동 상태 바 (핸드폰 QR 접속 시 표시) -->
+        <!-- 실시간 기기 연동 상태 바 -->
         <div id="guest-sync-bar" class="hidden bg-slate-900 border border-slate-700 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
             <div id="guest-sync-text" class="text-xs font-semibold text-amber-300">🟡 운동 기기와 연결 중...</div>
             <button onclick="requestSyncFromHost()" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 hover:bg-sky-400 transition">
@@ -162,7 +250,7 @@
             </button>
         </div>
 
-        <!-- QR에서 포인트 불러옴 / 차감 안내 배너 -->
+        <!-- 안내 배너 -->
         <div id="qr-import-banner" class="hidden bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 rounded-xl p-3 text-sm font-medium"></div>
 
         <!-- 포인트 지갑 카드 -->
@@ -210,7 +298,7 @@
         </section>
     </main>
 
-    <!-- ==================== 3. 영수증 / QR 스캔 결과 전용 뷰 ==================== -->
+    <!-- ==================== 4. 영수증 / QR 스캔 결과 전용 뷰 ==================== -->
     <main id="section-receipt" class="hidden w-full max-w-md flex-col gap-4 mt-6">
         <div class="bg-slate-900 border border-emerald-500/40 rounded-2xl p-6 text-center shadow-2xl">
             <div id="receipt-badge" class="inline-block px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-500 text-slate-950 mb-3">
@@ -301,7 +389,7 @@
         </div>
     </div>
 
-    <!-- ==================== 모달: QR코드 출력 (연동 / 쿠폰 겸용) ==================== -->
+    <!-- ==================== 모달: QR코드 출력 (송출 / 스토어 / 쿠폰 겸용) ==================== -->
     <div id="qr-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
         <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-sm p-5 text-center shadow-2xl">
             <h3 id="qr-modal-title" class="text-lg font-extrabold text-white">QR코드</h3>
@@ -311,12 +399,16 @@
                 <div id="qr-code-box"></div>
             </div>
 
-            <div id="qr-modal-extra" class="mt-3 text-xs text-amber-300 font-semibold"></div>
+            <div id="qr-modal-extra" class="mt-3 text-xs text-amber-300 font-semibold break-all"></div>
 
             <div class="flex gap-2 mt-4">
+                <button onclick="copyQRLink()"
+                    class="flex-1 py-2.5 rounded-xl text-xs font-bold bg-slate-800 text-sky-300 hover:bg-slate-700">
+                    링크 복사
+                </button>
                 <a id="qr-direct-link" href="#" target="_blank" rel="noopener"
                     class="flex-1 py-2.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-200 hover:bg-slate-700">
-                    링크 바로 열기
+                    열기
                 </a>
                 <button onclick="closeQRModal()"
                     class="flex-1 py-2.5 rounded-xl text-xs font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400">
@@ -357,7 +449,17 @@
         });
 
         // ================= 데이터 & 상태 관리 =================
-        const STORAGE_KEY = 'bicep_curl_protein_v2';
+        const STORAGE_KEY = 'bicep_curl_protein_v3';
+        const PEER_PREFIX = 'goodluck-curl-';
+        const PEER_CONFIG = {
+            config: {
+                iceServers: [
+                    { urls: 'stun:stun.l.google.com:19302' },
+                    { urls: 'stun:stun1.l.google.com:19302' }
+                ]
+            }
+        };
+
         const PRODUCTS = [
             { id: 'shake', name: '초코 프로틴 쉐이크 330ml', price: 3500, fullPoints: 350, desc: '단백질 25g · 운동 직후 빠른 흡수', badge: '인기' },
             { id: 'bar', name: '크런치 프로틴 바', price: 2500, fullPoints: 250, desc: '단백질 20g · 저당 초코맛', badge: '간편' },
@@ -365,8 +467,14 @@
             { id: 'wpi', name: '프리미엄 WPI 프로틴 2kg', price: 69000, fullPoints: 6900, desc: '유당 제거 분리유청 · 순도 90%', badge: '프리미엄' }
         ];
 
-        function generateRoomId() {
-            return 'gl-' + Math.random().toString(36).slice(2, 8);
+        function generateShortCode() {
+            return String(Math.floor(10000 + Math.random() * 90000));
+        }
+
+        function toPeerId(code) {
+            const cleaned = String(code || '').trim();
+            if (!cleaned) return '';
+            return cleaned.startsWith(PEER_PREFIX) ? cleaned : (PEER_PREFIX + cleaned);
         }
 
         let state = {
@@ -374,28 +482,32 @@
             weightKg: 5,
             totalVolume: 0,
             orders: [],
-            roomId: '',
+            roomCode: '',
             linkedRoom: '',
             pendingPurchases: []
         };
 
         function loadState() {
             try {
-                const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem('bicep_curl_protein_v1');
+                const raw = localStorage.getItem(STORAGE_KEY)
+                    || localStorage.getItem('bicep_curl_protein_v2')
+                    || localStorage.getItem('bicep_curl_protein_v1');
                 if (raw) {
                     const parsed = JSON.parse(raw);
                     state.points = Number(parsed.points) || 0;
                     state.weightKg = Number(parsed.weightKg ?? 5);
                     state.totalVolume = Number(parsed.totalVolume) || 0;
                     state.orders = Array.isArray(parsed.orders) ? parsed.orders : [];
-                    state.roomId = typeof parsed.roomId === 'string' && parsed.roomId ? parsed.roomId : generateRoomId();
+                    state.roomCode = (typeof parsed.roomCode === 'string' && /^\d{5}$/.test(parsed.roomCode))
+                        ? parsed.roomCode
+                        : generateShortCode();
                     state.linkedRoom = typeof parsed.linkedRoom === 'string' ? parsed.linkedRoom : '';
                     state.pendingPurchases = Array.isArray(parsed.pendingPurchases) ? parsed.pendingPurchases : [];
                 } else {
-                    state.roomId = generateRoomId();
+                    state.roomCode = generateShortCode();
                 }
             } catch (e) {
-                state.roomId = state.roomId || generateRoomId();
+                state.roomCode = state.roomCode || generateShortCode();
             }
             saveState();
         }
@@ -410,23 +522,35 @@
             return 10 + Math.round((Number(weight) || 0) * 2);
         }
 
-        // ================= 기기 간 실시간 P2P 동기화 (아이패드 <-> 핸드폰) =================
+        // ================= 기기 간 실시간 P2P 동기화 & 영상 송출 =================
         let hostPeer = null;
         let hostConnections = [];
+        let hostMediaCalls = {};
         let guestPeer = null;
         let guestConn = null;
+        let activeMonitorCall = null;
         let isGuestMode = false;
+        let lastPoseSentAt = 0;
 
         function updateHostSyncUI() {
+            const codeBadge = document.getElementById('host-room-code-badge');
+            if (codeBadge) codeBadge.innerText = state.roomCode || '-----';
+
             const el = document.getElementById('host-sync-status');
             if (!el) return;
-            const activeCount = hostConnections.filter(c => c.open).length;
-            if (activeCount > 0) {
-                el.innerHTML = `<span class="text-emerald-400 font-bold">🟢 핸드폰 ${activeCount}대 실시간 연동 중</span> (구매 시 즉시 차감)`;
+            const openConns = hostConnections.filter(c => c.open);
+            const monitorCount = openConns.filter(c => c._wantsStream).length;
+            const shopCount = openConns.length - monitorCount;
+
+            if (openConns.length > 0) {
+                const parts = [];
+                if (monitorCount > 0) parts.push(`PC 모니터 ${monitorCount}대 송출 중`);
+                if (shopCount > 0) parts.push(`스토어 ${shopCount}대 연동`);
+                el.innerHTML = `<span class="text-emerald-400 font-bold">🟢 ${parts.join(' · ')}</span>`;
             } else if (hostPeer && hostPeer.id) {
-                el.innerHTML = `📡 <strong class="text-amber-300">QR 연동 대기 중</strong> · 폰으로 QR을 찍으면 실시간 동기화됩니다.`;
+                el.innerHTML = `📡 <strong class="text-sky-300">송출 대기 중</strong> · PC 모니터 탭에 위 5자리 코드를 입력하세요.`;
             } else {
-                el.innerHTML = `💡 모은 포인트로 <strong class="text-amber-400">QR코드</strong>를 찍어 프로틴을 할인/구매하세요!`;
+                el.innerHTML = `📡 실시간 송출 준비 중...`;
             }
         }
 
@@ -445,6 +569,29 @@
             }
         }
 
+        function updateMonitorStatus(status, text) {
+            const statusText = document.getElementById('monitor-status-text');
+            const badge = document.getElementById('mon-live-badge');
+            const waiting = document.getElementById('monitor-waiting');
+            const waitingMsg = document.getElementById('monitor-waiting-msg');
+
+            if (statusText) statusText.innerText = text;
+            if (badge) {
+                badge.innerText = status === 'connected' ? '🟢 LIVE 수신 중' : (status === 'connecting' ? '🟡 연결 중' : '연결 대기');
+                badge.className = status === 'connected'
+                    ? 'absolute top-3 left-3 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/85 text-slate-950 backdrop-blur'
+                    : 'absolute top-3 left-3 px-3 py-1 rounded-full text-xs font-bold bg-slate-900/80 text-slate-300 border border-slate-700 backdrop-blur';
+            }
+            if (waiting) {
+                if (status === 'connected') {
+                    waiting.classList.add('hidden');
+                } else {
+                    waiting.classList.remove('hidden');
+                    if (waitingMsg && text) waitingMsg.innerText = text;
+                }
+            }
+        }
+
         function initHostPeer() {
             if (isGuestMode || typeof Peer === 'undefined') {
                 updateHostSyncUI();
@@ -452,7 +599,7 @@
             }
             if (hostPeer && !hostPeer.destroyed) return;
 
-            hostPeer = new Peer(state.roomId);
+            hostPeer = new Peer(toPeerId(state.roomCode), PEER_CONFIG);
 
             hostPeer.on('open', () => {
                 updateHostSyncUI();
@@ -469,6 +616,10 @@
                 });
                 conn.on('close', () => {
                     hostConnections = hostConnections.filter(c => c !== conn);
+                    if (hostMediaCalls[conn.peer]) {
+                        try { hostMediaCalls[conn.peer].close(); } catch (e) {}
+                        delete hostMediaCalls[conn.peer];
+                    }
                     updateHostSyncUI();
                 });
                 conn.on('error', () => {
@@ -479,7 +630,7 @@
 
             hostPeer.on('error', (err) => {
                 if (err.type === 'unavailable-id') {
-                    state.roomId = generateRoomId();
+                    state.roomCode = generateShortCode();
                     saveState();
                     try { hostPeer.destroy(); } catch (e) {}
                     hostPeer = null;
@@ -490,13 +641,30 @@
             });
         }
 
+        function sendVideoStreamToPeer(remotePeerId) {
+            if (!hostPeer || !workoutStream || !remotePeerId) return;
+            try {
+                if (hostMediaCalls[remotePeerId]) {
+                    try { hostMediaCalls[remotePeerId].close(); } catch (e) {}
+                }
+                const call = hostPeer.call(remotePeerId, workoutStream);
+                hostMediaCalls[remotePeerId] = call;
+            } catch (e) {
+                console.error('sendVideoStreamToPeer error:', e);
+            }
+        }
+
         function sendStateToConn(conn) {
             if (conn && conn.open) {
                 conn.send({
                     type: 'STATE',
                     points: state.points,
                     totalVolume: state.totalVolume,
-                    orders: state.orders
+                    orders: state.orders,
+                    counter: counter,
+                    stage: stageEl ? stageEl.innerText : '--',
+                    angle: angleEl ? angleEl.innerText : '--',
+                    weightKg: state.weightKg
                 });
             }
         }
@@ -505,10 +673,49 @@
             hostConnections.forEach(c => sendStateToConn(c));
         }
 
+        function broadcastPoseFrame(landmarks, armReady, angleVal, stageText) {
+            const monitorConns = hostConnections.filter(c => c.open && c._wantsStream);
+            if (!monitorConns.length) return;
+
+            const now = performance.now();
+            if (now - lastPoseSentAt < 65) return; // ~15fps 스로틀링
+            lastPoseSentAt = now;
+
+            const compactLandmarks = landmarks
+                ? landmarks.map(l => ({
+                    x: Math.round(l.x * 1000) / 1000,
+                    y: Math.round(l.y * 1000) / 1000,
+                    visibility: Math.round((l.visibility ?? 0) * 100) / 100
+                }))
+                : null;
+
+            const payload = {
+                type: 'POSE_FRAME',
+                landmarks: compactLandmarks,
+                armReady: !!armReady,
+                angle: angleVal,
+                stage: stageText,
+                counter: counter,
+                points: state.points,
+                vw: videoElement.videoWidth || 640,
+                vh: videoElement.videoHeight || 480
+            };
+            monitorConns.forEach(c => {
+                try { c.send(payload); } catch (e) {}
+            });
+        }
+
         function handleHostMessage(conn, msg) {
             if (!msg || typeof msg !== 'object') return;
             if (msg.type === 'REQUEST_STATE') {
                 sendStateToConn(conn);
+            } else if (msg.type === 'REQUEST_STREAM') {
+                conn._wantsStream = true;
+                updateHostSyncUI();
+                sendStateToConn(conn);
+                if (workoutStream) {
+                    sendVideoStreamToPeer(conn.peer);
+                }
             } else if (msg.type === 'PURCHASE') {
                 const code = msg.order && msg.order.code;
                 const already = code && state.orders.some(o => o.code === code);
@@ -526,51 +733,173 @@
             }
         }
 
-        function connectGuestPeer(roomId) {
-            if (!roomId || typeof Peer === 'undefined') return;
+        function connectGuestPeer(roomCode, wantMonitorStream) {
+            if (!roomCode || typeof Peer === 'undefined') return;
             isGuestMode = true;
-            state.linkedRoom = roomId;
+            state.linkedRoom = roomCode;
             saveState();
-            updateGuestSyncUI('connecting', '🟡 아이패드와 실시간 연결 중...');
 
+            if (wantMonitorStream) {
+                updateMonitorStatus('connecting', `🟡 아이패드(${roomCode})에 연결 중...`);
+            } else {
+                updateGuestSyncUI('connecting', '🟡 아이패드와 실시간 연결 중...');
+            }
+
+            if (activeMonitorCall) {
+                try { activeMonitorCall.close(); } catch (e) {}
+                activeMonitorCall = null;
+            }
             if (guestPeer && !guestPeer.destroyed) {
                 try { guestPeer.destroy(); } catch (e) {}
             }
 
-            guestPeer = new Peer();
+            guestPeer = new Peer(PEER_CONFIG);
+
+            // 아이패드에서 보내는 실시간 웹캠 영상 수신
+            guestPeer.on('call', (call) => {
+                if (activeMonitorCall) {
+                    try { activeMonitorCall.close(); } catch (e) {}
+                }
+                activeMonitorCall = call;
+                call.answer();
+                call.on('stream', (remoteStream) => {
+                    const mVideo = document.getElementById('monitor-video');
+                    mVideo.srcObject = remoteStream;
+                    mVideo.play().catch(() => {});
+                    updateMonitorStatus('connected', `🟢 아이패드(${roomCode}) 화면 실시간 송출 중`);
+                });
+                call.on('close', () => {
+                    updateMonitorStatus('error', '🔴 아이패드 영상 송출이 중단되었습니다.');
+                });
+            });
+
             guestPeer.on('open', () => {
-                const conn = guestPeer.connect(roomId, { reliable: true });
+                const conn = guestPeer.connect(toPeerId(roomCode), { reliable: true });
                 guestConn = conn;
 
                 conn.on('open', () => {
-                    updateGuestSyncUI('connected', '🟢 아이패드와 실시간 연동됨 (자동 갱신)');
-                    flushPendingPurchases();
-                    conn.send({ type: 'REQUEST_STATE' });
+                    if (wantMonitorStream) {
+                        updateMonitorStatus('connecting', '🟡 연결됨! 아이패드 영상 요청 중...');
+                        conn.send({ type: 'REQUEST_STREAM' });
+                    } else {
+                        updateGuestSyncUI('connected', '🟢 아이패드와 실시간 연동됨 (자동 갱신)');
+                        flushPendingPurchases();
+                        conn.send({ type: 'REQUEST_STATE' });
+                    }
                 });
 
                 conn.on('data', (msg) => {
-                    if (msg && msg.type === 'STATE') {
+                    if (!msg) return;
+                    if (msg.type === 'STATE') {
                         state.points = Math.max(0, Number(msg.points) || 0);
                         state.totalVolume = Number(msg.totalVolume) || 0;
-                        if (Array.isArray(msg.orders)) {
-                            state.orders = msg.orders;
-                        }
+                        if (Array.isArray(msg.orders)) state.orders = msg.orders;
                         saveState();
                         renderAllUI();
+                        updateMonitorStats(msg);
+                    } else if (msg.type === 'POSE_FRAME') {
+                        renderMonitorOverlay(msg);
                     }
                 });
 
                 conn.on('close', () => {
-                    updateGuestSyncUI('error', '🔴 아이패드 연결 끊김 (새로고침 버튼을 눌러주세요)');
+                    if (wantMonitorStream) {
+                        updateMonitorStatus('error', '🔴 아이패드 연결 끊김');
+                    } else {
+                        updateGuestSyncUI('error', '🔴 아이패드 연결 끊김 (새로고침 버튼을 눌러주세요)');
+                    }
                 });
                 conn.on('error', () => {
-                    updateGuestSyncUI('error', '🔴 아이패드 연결 오류 (아이패드 화면이 켜져 있어야 합니다)');
+                    if (wantMonitorStream) {
+                        updateMonitorStatus('error', '🔴 연결 오류 (아이패드 화면이 켜져 있는지 확인하세요)');
+                    } else {
+                        updateGuestSyncUI('error', '🔴 아이패드 연결 오류');
+                    }
                 });
             });
 
             guestPeer.on('error', () => {
-                updateGuestSyncUI('error', '🔴 아이패드와 연결할 수 없습니다 (아이패드가 켜져 있는지 확인하세요)');
+                if (wantMonitorStream) {
+                    updateMonitorStatus('error', `🔴 코드(${roomCode})를 찾을 수 없습니다. 아이패드 운동 화면을 켜둔 상태로 다시 시도하세요.`);
+                } else {
+                    updateGuestSyncUI('error', '🔴 아이패드와 연결할 수 없습니다');
+                }
             });
+        }
+
+        function connectMonitorFromInput() {
+            const code = document.getElementById('monitor-code-input').value.trim();
+            if (!code) {
+                alert('아이패드 화면 아래에 표시된 5자리 연동 코드를 입력해 주세요.');
+                return;
+            }
+            connectGuestPeer(code, true);
+        }
+
+        function requestMonitorStreamAgain() {
+            const code = document.getElementById('monitor-code-input').value.trim() || state.linkedRoom;
+            if (!code) return;
+            if (guestConn && guestConn.open) {
+                guestConn.send({ type: 'REQUEST_STREAM' });
+            } else {
+                connectGuestPeer(code, true);
+            }
+        }
+
+        function toggleMonitorMirror() {
+            document.getElementById('monitor-mirror-layer').classList.toggle('mirrored');
+        }
+
+        function updateMonitorStats(msg) {
+            const cEl = document.getElementById('mon-counter-val');
+            const sEl = document.getElementById('mon-stage-val');
+            const aEl = document.getElementById('mon-angle-val');
+            const pEl = document.getElementById('mon-points-val');
+            if (cEl && msg.counter !== undefined) cEl.innerText = msg.counter;
+            if (sEl && msg.stage !== undefined) sEl.innerText = msg.stage;
+            if (aEl && msg.angle !== undefined) aEl.innerText = msg.angle;
+            if (pEl && msg.points !== undefined) pEl.innerText = `${Number(msg.points).toLocaleString()} P`;
+        }
+
+        function renderMonitorOverlay(frame) {
+            updateMonitorStats({
+                counter: frame.counter,
+                stage: frame.stage,
+                angle: frame.angle,
+                points: frame.points
+            });
+
+            const mContainer = document.getElementById('monitor-container');
+            const mCanvas = document.getElementById('monitor-canvas');
+            if (!mCanvas || !mContainer) return;
+
+            const vw = frame.vw || 640;
+            const vh = frame.vh || 480;
+            mContainer.style.aspectRatio = `${vw} / ${vh}`;
+            if (mCanvas.width !== vw || mCanvas.height !== vh) {
+                mCanvas.width = vw;
+                mCanvas.height = vh;
+            }
+
+            const ctx = mCanvas.getContext('2d');
+            ctx.clearRect(0, 0, vw, vh);
+
+            if (frame.landmarks && typeof drawConnectors === 'function' && typeof POSE_CONNECTIONS !== 'undefined') {
+                drawConnectors(ctx, frame.landmarks, POSE_CONNECTIONS, {
+                    color: frame.armReady ? '#00FFC8' : '#64748B',
+                    lineWidth: frame.armReady ? 4 : 2
+                });
+                if (typeof drawLandmarks === 'function') {
+                    const pts = [frame.landmarks[12], frame.landmarks[14], frame.landmarks[16]].filter(Boolean);
+                    if (pts.length) {
+                        drawLandmarks(ctx, pts, {
+                            color: frame.armReady ? '#FF0055' : '#F59E0B',
+                            lineWidth: 2,
+                            radius: 6
+                        });
+                    }
+                }
+            }
         }
 
         function flushPendingPurchases() {
@@ -598,7 +927,7 @@
                     }
                 }, 400);
             } else {
-                connectGuestPeer(room);
+                connectGuestPeer(room, false);
             }
         }
 
@@ -619,6 +948,7 @@
         const loadingEl = document.getElementById('loading');
         const spinnerEl = document.getElementById('spinner');
         const statusMsgEl = document.getElementById('status-msg');
+        const noCamMonitorBtn = document.getElementById('no-cam-monitor-btn');
         const aiBadgeEl = document.getElementById('ai-badge');
         const toastLayerEl = document.getElementById('toast-layer');
 
@@ -627,7 +957,7 @@
         const UP_ANGLE = 45;
         const DOWN_ANGLE = 155;
 
-        // 오인식 방지(어깨만 비출 때 카운트 방지)용 필터 설정
+        // 오인식 방지(어깨만 비출 때 카운트 방지)
         const MIN_VISIBILITY = 0.72;
         const MIN_ARM_LENGTH = 0.06;
         const SMOOTH_WINDOW = 4;
@@ -789,7 +1119,6 @@
                     const upperArmLen = (shoulder && elbow) ? Math.hypot(elbow.x - shoulder.x, elbow.y - shoulder.y) : 0;
                     const forearmLen = (elbow && wrist) ? Math.hypot(wrist.x - elbow.x, wrist.y - elbow.y) : 0;
 
-                    // 어깨·팔꿈치·손목 3개가 모두 화면 내부에 선명하게 들어오고 최소 팔 길이를 만족할 때만 인식
                     const armReady = isPointVisibleInFrame(shoulder) &&
                         isPointVisibleInFrame(elbow) &&
                         isPointVisibleInFrame(wrist) &&
@@ -810,7 +1139,6 @@
 
                         const now = performance.now();
 
-                        // 1. 팔을 편 상태(DOWN)가 연속 프레임 유지되어야 확정
                         if (smoothedAngle >= DOWN_ANGLE) {
                             downConfirmFrames++;
                             upConfirmFrames = 0;
@@ -820,9 +1148,7 @@
                                 stageEl.innerText = "DOWN";
                                 stageEl.className = "text-2xl font-bold text-amber-400 mt-1";
                             }
-                        }
-                        // 2. DOWN 이후 수축(UP)이 연속 유지 + 최소 운동 시간 경과 시 1회 완료 인정
-                        else if (smoothedAngle <= UP_ANGLE && stage === "DOWN") {
+                        } else if (smoothedAngle <= UP_ANGLE && stage === "DOWN") {
                             upConfirmFrames++;
                             downConfirmFrames = 0;
                             if (upConfirmFrames >= REQUIRED_UP_FRAMES &&
@@ -849,7 +1175,6 @@
                             upConfirmFrames = 0;
                         }
                     } else {
-                        // 팔 전체가 안 보이면 상태를 초기화하여 멋대로 카운트되는 현상 차단
                         resetCurlTracking("팔 전체 비춤");
                     }
 
@@ -869,8 +1194,16 @@
                             });
                         }
                     }
+
+                    broadcastPoseFrame(
+                        landmarks,
+                        armReady,
+                        angleEl.innerText,
+                        stageEl.innerText
+                    );
                 } else {
                     resetCurlTracking("사람 미감지");
+                    broadcastPoseFrame(null, false, '--', '사람 미감지');
                 }
             } catch (e) {
                 console.error("onResults error:", e);
@@ -882,7 +1215,8 @@
             isWorkoutActive = true;
             loadingEl.style.display = 'flex';
             spinnerEl.style.display = 'block';
-            statusMsgEl.className = "mt-4 text-emerald-400 font-medium";
+            noCamMonitorBtn.classList.add('hidden');
+            statusMsgEl.className = "text-emerald-400 font-medium";
             statusMsgEl.innerText = "카메라 권한 확인 및 연결 중...";
 
             try {
@@ -902,6 +1236,11 @@
                 await videoElement.play();
                 syncSize();
                 loadingEl.style.display = 'none';
+
+                // 대기 중인 PC 모니터가 있으면 즉시 영상 스트림 송출 시작
+                hostConnections.filter(c => c.open && c._wantsStream).forEach(c => {
+                    sendVideoStreamToPeer(c.peer);
+                });
 
                 if (!poseInstance) {
                     poseInstance = new Pose({
@@ -936,8 +1275,9 @@
                 workoutAnimId = requestAnimationFrame(processFrame);
             } catch (err) {
                 spinnerEl.style.display = 'none';
-                statusMsgEl.className = "mt-2 text-rose-400 font-medium text-sm";
+                statusMsgEl.className = "text-rose-400 font-medium text-sm";
                 statusMsgEl.innerText = `카메라 오류: ${err.name} - ${err.message}`;
+                noCamMonitorBtn.classList.remove('hidden');
             }
         }
 
@@ -947,6 +1287,10 @@
                 cancelAnimationFrame(workoutAnimId);
                 workoutAnimId = null;
             }
+            Object.values(hostMediaCalls).forEach(call => {
+                try { call.close(); } catch (e) {}
+            });
+            hostMediaCalls = {};
             if (workoutStream) {
                 workoutStream.getTracks().forEach(t => t.stop());
                 workoutStream = null;
@@ -957,27 +1301,42 @@
         // ================= 탭 전환 =================
         function switchTab(tab) {
             const secWorkout = document.getElementById('section-workout');
+            const secMonitor = document.getElementById('section-monitor');
             const secShop = document.getElementById('section-shop');
             const secReceipt = document.getElementById('section-receipt');
+
             const btnWorkout = document.getElementById('tab-btn-workout');
+            const btnMonitor = document.getElementById('tab-btn-monitor');
             const btnShop = document.getElementById('tab-btn-shop');
 
+            const inactiveCls = "px-3 py-2 rounded-lg text-xs sm:text-sm font-bold text-slate-300 hover:text-white transition";
+            const activeCls = "px-3 py-2 rounded-lg text-xs sm:text-sm font-bold bg-emerald-500 text-slate-950 transition";
+
+            secWorkout.classList.add('hidden');
+            secMonitor.classList.add('hidden');
+            secMonitor.classList.remove('flex');
+            secShop.classList.add('hidden');
+            secShop.classList.remove('flex');
             secReceipt.classList.add('hidden');
             secReceipt.classList.remove('flex');
 
+            btnWorkout.className = inactiveCls;
+            btnMonitor.className = inactiveCls;
+            btnShop.className = inactiveCls + " flex items-center gap-1.5";
+
             if (tab === 'shop') {
                 stopWorkoutCamera();
-                secWorkout.classList.add('hidden');
                 secShop.classList.remove('hidden');
                 secShop.classList.add('flex');
-                btnShop.className = "px-3.5 py-2 rounded-lg text-sm font-bold bg-emerald-500 text-slate-950 transition flex items-center gap-1.5";
-                btnWorkout.className = "px-3.5 py-2 rounded-lg text-sm font-bold text-slate-300 hover:text-white transition";
+                btnShop.className = activeCls + " flex items-center gap-1.5";
+            } else if (tab === 'monitor') {
+                stopWorkoutCamera();
+                secMonitor.classList.remove('hidden');
+                secMonitor.classList.add('flex');
+                btnMonitor.className = "px-3 py-2 rounded-lg text-xs sm:text-sm font-bold bg-sky-500 text-slate-950 transition";
             } else {
-                secShop.classList.add('hidden');
-                secShop.classList.remove('flex');
                 secWorkout.classList.remove('hidden');
-                btnWorkout.className = "px-3.5 py-2 rounded-lg text-sm font-bold bg-emerald-500 text-slate-950 transition";
-                btnShop.className = "px-3.5 py-2 rounded-lg text-sm font-bold text-slate-300 hover:text-white transition flex items-center gap-1.5";
+                btnWorkout.className = activeCls;
                 if (!isGuestMode) initHostPeer();
                 startWorkoutCamera();
             }
@@ -1125,11 +1484,14 @@
         }
 
         // ================= QR 생성 모달 =================
+        let currentQRUrl = '';
+
         function getBaseUrl() {
             return `${window.location.origin}${window.location.pathname}`;
         }
 
         function renderQR(url, title, desc, extraText) {
+            currentQRUrl = url;
             const qrBox = document.getElementById('qr-code-box');
             qrBox.innerHTML = '';
             document.getElementById('qr-modal-title').innerText = title;
@@ -1152,12 +1514,34 @@
             document.getElementById('qr-modal').classList.remove('hidden');
         }
 
+        function copyQRLink() {
+            if (!currentQRUrl) return;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(currentQRUrl).then(() => {
+                    alert('연결 링크가 복사되었습니다! PC 브라우저 주소창에 붙여넣기 하세요.');
+                }).catch(() => prompt('아래 링크를 복사하세요:', currentQRUrl));
+            } else {
+                prompt('아래 링크를 복사하세요:', currentQRUrl);
+            }
+        }
+
         function closeQRModal() {
             document.getElementById('qr-modal').classList.add('hidden');
         }
 
+        function openMonitorQRModal() {
+            const room = isGuestMode ? state.linkedRoom : state.roomCode;
+            const url = `${getBaseUrl()}?tab=monitor&room=${encodeURIComponent(room)}`;
+            renderQR(
+                url,
+                '🖥️ PC 모니터 화면 송출 연결',
+                'PC에서 [PC 모니터] 탭을 열고 코드만 입력하거나 아래 링크로 접속하면 아이패드 화면이 실시간 송출됩니다.',
+                `연동 코드: ${room}`
+            );
+        }
+
         function openSyncQRModal() {
-            const room = isGuestMode ? state.linkedRoom : state.roomId;
+            const room = isGuestMode ? state.linkedRoom : state.roomCode;
             const url = `${getBaseUrl()}?tab=shop&room=${encodeURIComponent(room)}&pts=${state.points}`;
             renderQR(
                 url,
@@ -1259,6 +1643,7 @@
         function showReceiptView(params) {
             stopWorkoutCamera();
             document.getElementById('section-workout').classList.add('hidden');
+            document.getElementById('section-monitor').classList.add('hidden');
             document.getElementById('section-shop').classList.add('hidden');
             const secReceipt = document.getElementById('section-receipt');
             secReceipt.classList.remove('hidden');
@@ -1315,9 +1700,20 @@
                 const room = params.get('room');
 
                 if (tab === 'receipt') {
-                    if (state.linkedRoom) connectGuestPeer(state.linkedRoom);
+                    if (state.linkedRoom) connectGuestPeer(state.linkedRoom, false);
                     renderAllUI();
                     showReceiptView(params);
+                    return;
+                }
+
+                if (tab === 'monitor') {
+                    if (room) {
+                        document.getElementById('monitor-code-input').value = room;
+                        connectGuestPeer(room, true);
+                    } else if (state.linkedRoom) {
+                        document.getElementById('monitor-code-input').value = state.linkedRoom;
+                    }
+                    switchTab('monitor');
                     return;
                 }
 
@@ -1328,14 +1724,13 @@
                         saveState();
                         showShopBanner(`📱 QR코드에서 ${imported.toLocaleString()} P를 불러왔습니다! 원하는 프로틴을 선택해 할인/구매해 보세요.`);
                     }
-                    // 새로고침 시 예전 pts 값으로 되돌아가지 않도록 URL에서 pts 제거
                     const cleanUrl = room
                         ? `${getBaseUrl()}?tab=shop&room=${encodeURIComponent(room)}`
                         : `${getBaseUrl()}?tab=shop`;
                     window.history.replaceState({}, '', cleanUrl);
 
                     if (room) {
-                        connectGuestPeer(room);
+                        connectGuestPeer(room, false);
                     }
                     switchTab('shop');
                     return;
