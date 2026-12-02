@@ -4,60 +4,67 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI 이두 컬 카운터 - MediaPipe Web</title>
-    <!-- Tailwind CSS (스타일) -->
     <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Google MediaPipe Library -->
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
     <style>
-        /* 웹캠 화면 거울 모드 (좌우 반전) */
-        #output_canvas {
+        /* 카메라 영상과 관절 캔버스를 함께 좌우 반전 (거울 모드) */
+        #mirror-layer {
             transform: scaleX(-1);
         }
     </style>
 </head>
 <body class="bg-slate-900 text-white min-h-screen flex flex-col items-center p-4">
 
-    <!-- 상단 타이틀 -->
-    <header class="text-center my-4">
-        <h1 class="text-3xl font-extrabold text-emerald-400">💪 AI Bicep Curl Counter</h1>
-        <p class="text-slate-400 text-sm mt-1">웹캠을 바라보고 오른팔로 이두 컬 운동을 진행하세요.</p>
+    <header class="text-center my-3">
+        <h1 class="text-2xl sm:text-3xl font-extrabold text-emerald-400">💪 AI Bicep Curl Counter</h1>
+        <p class="text-slate-400 text-sm mt-1">카메라를 향해 서서 오른팔로 이두 컬 운동을 시작해 보세요.</p>
     </header>
 
-    <!-- 대시보드 통계 패널 -->
-    <div class="grid grid-cols-3 gap-4 w-full max-w-2xl mb-4">
-        <div class="bg-slate-800 p-4 rounded-xl text-center border border-slate-700 shadow-md">
+    <!-- 대시보드 스탯 패널 -->
+    <div class="grid grid-cols-3 gap-3 w-full max-w-2xl mb-3">
+        <div class="bg-slate-800 p-3 sm:p-4 rounded-xl text-center border border-slate-700 shadow-md">
             <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">횟수 (Reps)</span>
-            <div id="counter-val" class="text-4xl font-black text-emerald-400 mt-1">0</div>
+            <div id="counter-val" class="text-3xl sm:text-4xl font-black text-emerald-400 mt-1">0</div>
         </div>
-        <div class="bg-slate-800 p-4 rounded-xl text-center border border-slate-700 shadow-md">
+        <div class="bg-slate-800 p-3 sm:p-4 rounded-xl text-center border border-slate-700 shadow-md">
             <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">단계 (Stage)</span>
-            <div id="stage-val" class="text-3xl font-bold text-amber-400 mt-1">--</div>
+            <div id="stage-val" class="text-2xl sm:text-3xl font-bold text-amber-400 mt-1">--</div>
         </div>
-        <div class="bg-slate-800 p-4 rounded-xl text-center border border-slate-700 shadow-md">
+        <div class="bg-slate-800 p-3 sm:p-4 rounded-xl text-center border border-slate-700 shadow-md">
             <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">현재 각도</span>
-            <div id="angle-val" class="text-3xl font-bold text-sky-400 mt-1">0°</div>
+            <div id="angle-val" class="text-2xl sm:text-3xl font-bold text-sky-400 mt-1">0°</div>
         </div>
     </div>
 
-    <!-- 진행 바 (수축률 게이지) -->
+    <!-- 진행 게이지 바 -->
     <div class="w-full max-w-2xl bg-slate-800 rounded-full h-4 mb-4 overflow-hidden border border-slate-700">
         <div id="progress-bar" class="bg-emerald-500 h-4 transition-all duration-75" style="width: 0%"></div>
     </div>
 
-    <!-- 웹캠 화면 영역 -->
-    <div class="relative w-full max-w-2xl bg-black rounded-2xl overflow-hidden shadow-2xl aspect-[4/3] flex items-center justify-center">
-        <video id="input_video" class="hidden" playsinline></video>
-        <canvas id="output_canvas" class="w-full h-full object-cover"></canvas>
+    <!-- 웹캠 및 투명 오버레이 캔버스 -->
+    <div id="video-container" class="relative w-full max-w-2xl bg-black rounded-2xl overflow-hidden shadow-2xl aspect-[4/3] flex items-center justify-center">
+        <div id="mirror-layer" class="relative w-full h-full">
+            <!-- 실제 영상이 화면에 직접 재생되므로 모바일에서도 정지되지 않음 -->
+            <video id="input_video" class="w-full h-full block" autoplay muted playsinline></video>
+            <!-- 관절 스켈레톤만 그리는 투명 캔버스 -->
+            <canvas id="output_canvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+        </div>
 
-        <!-- 카메라 로딩 안내 -->
-        <div id="loading" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900 bg-opacity-80">
-            <div class="w-10 h-10 border-4 border-emerald-400 border-t-transparent rounded-full animate-spin"></div>
-            <p class="mt-4 text-emerald-400 font-medium">카메라 및 AI 모델 로딩 중...</p>
+        <!-- AI 상태 배지 -->
+        <div id="ai-badge" class="absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/80 text-black backdrop-blur">
+            AI 모델 준비 중...
+        </div>
+
+        <!-- 초기 카메라 로딩/오류 오버레이 -->
+        <div id="loading" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900 bg-opacity-85 p-4 text-center">
+            <div id="spinner" class="w-10 h-10 border-4 border-emerald-400 border-t-transparent rounded-full animate-spin"></div>
+            <p id="status-msg" class="mt-4 text-emerald-400 font-medium">카메라 연결 중...</p>
         </div>
     </div>
 
     <script>
+        const containerEl = document.getElementById('video-container');
         const videoElement = document.getElementById('input_video');
         const canvasElement = document.getElementById('output_canvas');
         const canvasCtx = canvasElement.getContext('2d');
@@ -66,111 +73,180 @@
         const angleEl = document.getElementById('angle-val');
         const progressEl = document.getElementById('progress-bar');
         const loadingEl = document.getElementById('loading');
+        const spinnerEl = document.getElementById('spinner');
+        const statusMsgEl = document.getElementById('status-msg');
+        const aiBadgeEl = document.getElementById('ai-badge');
 
         let counter = 0;
         let stage = null;
-        const UP_ANGLE = 40;     // 완전 수축 각도
-        const DOWN_ANGLE = 160;  // 완전 이완 각도
+        const UP_ANGLE = 40;
+        const DOWN_ANGLE = 160;
 
-        // 횟수 성공 시 삐- 효과음 (Web Audio API)
-        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        // 효과음 (모바일 첫 터치 시 활성화)
+        let audioCtx = null;
+        function unlockAudio() {
+            try {
+                if (!audioCtx) {
+                    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
+            } catch (e) {}
+        }
+        window.addEventListener('touchstart', unlockAudio, { once: true });
+        window.addEventListener('click', unlockAudio, { once: true });
+
         function playBeep() {
-            if (audioCtx.state === 'suspended') audioCtx.resume();
-            const osc = audioCtx.createOscillator();
-            const gain = audioCtx.createGain();
-            osc.connect(gain);
-            gain.connect(audioCtx.destination);
-            osc.frequency.value = 880;
-            gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
-            osc.start();
-            osc.stop(audioCtx.currentTime + 0.15);
+            try {
+                if (!audioCtx) return;
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.frequency.value = 880;
+                gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.15);
+            } catch (e) {}
         }
 
-        // 삼각함수로 각도 계산
         function calculateAngle(a, b, c) {
             const radians = Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(a.y - b.y, a.x - b.x);
             let angle = Math.abs((radians * 180.0) / Math.PI);
-            if (angle > 180.0) {
-                angle = 360.0 - angle;
-            }
+            if (angle > 180.0) angle = 360.0 - angle;
             return angle;
         }
 
-        // MediaPipe Pose 결과 처리
-        function onResults(results) {
-            loadingEl.style.display = 'none';
-
-            canvasElement.width = videoElement.videoWidth || 640;
-            canvasElement.height = videoElement.videoHeight || 480;
-
-            canvasCtx.save();
-            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
-            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
-
-            if (results.poseLandmarks) {
-                const landmarks = results.poseLandmarks;
-
-                // 오른팔 (12: 어깨, 14: 팔꿈치, 16: 손목)
-                const shoulder = landmarks[12];
-                const elbow = landmarks[14];
-                const wrist = landmarks[16];
-
-                if (shoulder && elbow && wrist && 
-                    shoulder.visibility > 0.5 && elbow.visibility > 0.5 && wrist.visibility > 0.5) {
-                    
-                    const angle = calculateAngle(shoulder, elbow, wrist);
-                    angleEl.innerText = `${Math.round(angle)}°`;
-
-                    // 진행률 게이지 바 (0 ~ 100%)
-                    let progress = ((DOWN_ANGLE - angle) / (DOWN_ANGLE - UP_ANGLE)) * 100;
-                    progress = Math.max(0, Math.min(100, progress));
-                    progressEl.style.width = `${progress}%`;
-
-                    // 이두 컬 카운트 상태 판별
-                    if (angle > DOWN_ANGLE) {
-                        stage = "DOWN";
-                        stageEl.innerText = "DOWN";
-                        stageEl.className = "text-3xl font-bold text-amber-400 mt-1";
-                    }
-                    if (angle < UP_ANGLE && stage === "DOWN") {
-                        stage = "UP";
-                        counter++;
-                        counterEl.innerText = counter;
-                        stageEl.innerText = "UP";
-                        stageEl.className = "text-3xl font-bold text-emerald-400 mt-1";
-                        playBeep();
-                    }
+        function syncSize() {
+            const vw = videoElement.videoWidth;
+            const vh = videoElement.videoHeight;
+            if (vw && vh) {
+                containerEl.style.aspectRatio = `${vw} / ${vh}`;
+                if (canvasElement.width !== vw || canvasElement.height !== vh) {
+                    canvasElement.width = vw;
+                    canvasElement.height = vh;
                 }
-
-                // 스켈레톤 선 그리기
-                drawConnectors(canvasCtx, landmarks, POSE_CONNECTIONS, { color: '#00FFC8', lineWidth: 4 });
-                drawLandmarks(canvasCtx, [shoulder, elbow, wrist], { color: '#FF0055', lineWidth: 2, radius: 6 });
             }
-            canvasCtx.restore();
         }
 
-        // 포즈 모델 초기화
-        const pose = new Pose({
-            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
-        });
-        pose.setOptions({
-            modelComplexity: 1,
-            smoothLandmarks: true,
-            minDetectionConfidence: 0.6,
-            minTrackingConfidence: 0.6
-        });
-        pose.onResults(onResults);
+        function onResults(results) {
+            try {
+                aiBadgeEl.innerText = "AI 인식 중";
+                aiBadgeEl.className = "absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/85 text-black backdrop-blur";
 
-        // 웹캠 시작
-        const camera = new Camera(videoElement, {
-            onFrame: async () => {
-                await pose.send({ image: videoElement });
-            },
-            width: 640,
-            height: 480
-        });
-        camera.start();
+                syncSize();
+                canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+                if (results.poseLandmarks) {
+                    const landmarks = results.poseLandmarks;
+                    const shoulder = landmarks[12];
+                    const elbow = landmarks[14];
+                    const wrist = landmarks[16];
+
+                    if (shoulder && elbow && wrist &&
+                        (shoulder.visibility ?? 1) > 0.5 &&
+                        (elbow.visibility ?? 1) > 0.5 &&
+                        (wrist.visibility ?? 1) > 0.5) {
+
+                        const angle = calculateAngle(shoulder, elbow, wrist);
+                        angleEl.innerText = `${Math.round(angle)}°`;
+
+                        let progress = ((DOWN_ANGLE - angle) / (DOWN_ANGLE - UP_ANGLE)) * 100;
+                        progress = Math.max(0, Math.min(100, progress));
+                        progressEl.style.width = `${progress}%`;
+
+                        if (angle > DOWN_ANGLE) {
+                            stage = "DOWN";
+                            stageEl.innerText = "DOWN";
+                            stageEl.className = "text-2xl sm:text-3xl font-bold text-amber-400 mt-1";
+                        }
+                        if (angle < UP_ANGLE && stage === "DOWN") {
+                            stage = "UP";
+                            counter++;
+                            counterEl.innerText = counter;
+                            stageEl.innerText = "UP";
+                            stageEl.className = "text-2xl sm:text-3xl font-bold text-emerald-400 mt-1";
+                            playBeep();
+                        }
+                    }
+
+                    if (typeof drawConnectors === 'function' && typeof POSE_CONNECTIONS !== 'undefined') {
+                        drawConnectors(canvasCtx, landmarks, POSE_CONNECTIONS, { color: '#00FFC8', lineWidth: 4 });
+                    }
+                    if (typeof drawLandmarks === 'function') {
+                        const targetPoints = [shoulder, elbow, wrist].filter(Boolean);
+                        if (targetPoints.length > 0) {
+                            drawLandmarks(canvasCtx, targetPoints, { color: '#FF0055', lineWidth: 2, radius: 6 });
+                        }
+                    }
+                }
+            } catch (e) {
+                console.error("onResults error:", e);
+            }
+        }
+
+        async function init() {
+            try {
+                // 1. 카메라 먼저 실행하여 화면이 즉시 움직이게 함
+                statusMsgEl.innerText = "카메라 권한 확인 및 연결 중...";
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: 'user',
+                        width: { ideal: 640 },
+                        height: { ideal: 480 }
+                    },
+                    audio: false
+                });
+
+                videoElement.srcObject = stream;
+                await videoElement.play();
+                syncSize();
+
+                // 카메라가 시작되면 즉시 로딩창 제거
+                loadingEl.style.display = 'none';
+
+                // 2. MediaPipe Pose 초기화 (모바일 호환 경량 모델: 0)
+                const pose = new Pose({
+                    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+                });
+                pose.setOptions({
+                    modelComplexity: 0,
+                    smoothLandmarks: true,
+                    minDetectionConfidence: 0.5,
+                    minTrackingConfidence: 0.5
+                });
+                pose.onResults(onResults);
+
+                let isProcessing = false;
+                async function processFrame() {
+                    if (videoElement.readyState >= 2 && videoElement.videoWidth > 0 && !isProcessing) {
+                        isProcessing = true;
+                        try {
+                            await pose.send({ image: videoElement });
+                        } catch (err) {
+                            console.error("AI frame error:", err);
+                            aiBadgeEl.innerText = `AI 오류: ${err.message}`;
+                            aiBadgeEl.className = "absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold bg-rose-600 text-white";
+                        } finally {
+                            isProcessing = false;
+                        }
+                    }
+                    requestAnimationFrame(processFrame);
+                }
+
+                requestAnimationFrame(processFrame);
+            } catch (err) {
+                spinnerEl.style.display = 'none';
+                statusMsgEl.className = "mt-2 text-rose-400 font-medium text-sm";
+                statusMsgEl.innerText = `카메라 오류: ${err.name} - ${err.message}`;
+                console.error(err);
+            }
+        }
+
+        init();
     </script>
 </body>
 </html>
