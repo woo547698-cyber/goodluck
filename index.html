@@ -3,67 +3,373 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI 이두 컬 카운터 - MediaPipe Web</title>
+    <title>AI 이두 컬 카운터 & 프로틴 포인트 샵</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <!-- MediaPipe -->
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+    <!-- QR 생성 & 스캔 라이브러리 -->
+    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" crossorigin="anonymous"></script>
     <style>
-        /* 카메라 영상과 관절 캔버스를 함께 좌우 반전 (거울 모드) */
         #mirror-layer {
             transform: scaleX(-1);
         }
+        @keyframes popFloat {
+            0% { opacity: 0; transform: translate(-50%, 10px) scale(0.8); }
+            20% { opacity: 1; transform: translate(-50%, 0px) scale(1.1); }
+            80% { opacity: 1; transform: translate(-50%, -18px) scale(1); }
+            100% { opacity: 0; transform: translate(-50%, -32px) scale(0.95); }
+        }
+        .point-toast-anim {
+            animation: popFloat 1.2s ease-out forwards;
+        }
     </style>
 </head>
-<body class="bg-slate-900 text-white min-h-screen flex flex-col items-center p-4">
+<body class="bg-slate-950 text-white min-h-screen flex flex-col items-center p-4 pb-12">
 
-    <header class="text-center my-3">
-        <h1 class="text-2xl sm:text-3xl font-extrabold text-emerald-400">💪 AI Bicep Curl Counter</h1>
-        <p class="text-slate-400 text-sm mt-1">카메라를 향해 서서 오른팔로 이두 컬 운동을 시작해 보세요.</p>
+    <!-- 상단 헤더 & 탭 네비게이션 -->
+    <header class="w-full max-w-2xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 my-2">
+        <div>
+            <h1 class="text-2xl font-extrabold text-emerald-400">💪 AI Bicep Curl & Protein</h1>
+            <p class="text-slate-400 text-xs mt-0.5">이두 컬 1회마다 포인트를 모아 프로틴을 할인/구매하세요!</p>
+        </div>
+        <div class="flex bg-slate-900 p-1 rounded-xl border border-slate-800 self-start sm:self-auto">
+            <button id="tab-btn-workout" onclick="switchTab('workout')"
+                class="px-3.5 py-2 rounded-lg text-sm font-bold bg-emerald-500 text-slate-950 transition">
+                🏋️ 운동 카운터
+            </button>
+            <button id="tab-btn-shop" onclick="switchTab('shop')"
+                class="px-3.5 py-2 rounded-lg text-sm font-bold text-slate-300 hover:text-white transition flex items-center gap-1.5">
+                🥤 프로틴 스토어
+                <span id="nav-points-badge" class="bg-amber-400 text-slate-950 text-xs px-1.5 py-0.5 rounded-full font-extrabold">0P</span>
+            </button>
+        </div>
     </header>
 
-    <!-- 대시보드 스탯 패널 -->
-    <div class="grid grid-cols-3 gap-3 w-full max-w-2xl mb-3">
-        <div class="bg-slate-800 p-3 sm:p-4 rounded-xl text-center border border-slate-700 shadow-md">
-            <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">횟수 (Reps)</span>
-            <div id="counter-val" class="text-3xl sm:text-4xl font-black text-emerald-400 mt-1">0</div>
+    <!-- ==================== 1. 운동 카운터 섹션 ==================== -->
+    <main id="section-workout" class="w-full max-w-2xl flex flex-col gap-3 mt-2">
+
+        <!-- 스탯 4칸 -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div class="bg-slate-900 p-3 rounded-xl text-center border border-slate-800">
+                <span class="text-[11px] font-semibold text-slate-400 uppercase">횟수 (Reps)</span>
+                <div id="counter-val" class="text-3xl font-black text-emerald-400 mt-0.5">0</div>
+            </div>
+            <div class="bg-slate-900 p-3 rounded-xl text-center border border-slate-800">
+                <span class="text-[11px] font-semibold text-slate-400 uppercase">단계 (Stage)</span>
+                <div id="stage-val" class="text-2xl font-bold text-amber-400 mt-1">--</div>
+            </div>
+            <div class="bg-slate-900 p-3 rounded-xl text-center border border-slate-800">
+                <span class="text-[11px] font-semibold text-slate-400 uppercase">현재 각도</span>
+                <div id="angle-val" class="text-2xl font-bold text-sky-400 mt-1">0°</div>
+            </div>
+            <div class="bg-slate-900 p-3 rounded-xl text-center border border-amber-500/40">
+                <span class="text-[11px] font-semibold text-amber-300 uppercase">보유 포인트</span>
+                <div id="workout-points-val" class="text-2xl font-black text-amber-400 mt-1">0 P</div>
+            </div>
         </div>
-        <div class="bg-slate-800 p-3 sm:p-4 rounded-xl text-center border border-slate-700 shadow-md">
-            <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">단계 (Stage)</span>
-            <div id="stage-val" class="text-2xl sm:text-3xl font-bold text-amber-400 mt-1">--</div>
+
+        <!-- 무게 선택 및 직접 입력 패널 -->
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                <div class="text-sm font-bold text-slate-200">
+                    🏋️ 덤벨 무게 선택
+                    <span id="rep-reward-info" class="ml-1.5 text-xs font-semibold text-emerald-400">(1회당 +20 P 적립)</span>
+                </div>
+                <div class="text-xs text-slate-400">
+                    총 볼륨: <span id="total-volume-val" class="text-sky-400 font-bold">0 kg</span>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5">
+                <button onclick="setWeight(0)" data-w="0" class="weight-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:border-emerald-400">맨몸(0kg)</button>
+                <button onclick="setWeight(2)" data-w="2" class="weight-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:border-emerald-400">2kg</button>
+                <button onclick="setWeight(5)" data-w="5" class="weight-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:border-emerald-400">5kg</button>
+                <button onclick="setWeight(8)" data-w="8" class="weight-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:border-emerald-400">8kg</button>
+                <button onclick="setWeight(10)" data-w="10" class="weight-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:border-emerald-400">10kg</button>
+                <button onclick="setWeight(15)" data-w="15" class="weight-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:border-emerald-400">15kg</button>
+                <button onclick="setWeight(20)" data-w="20" class="weight-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:border-emerald-400">20kg</button>
+
+                <div class="flex items-center gap-1 ml-auto bg-slate-800 border border-slate-700 rounded-lg px-2 py-1">
+                    <span class="text-xs text-slate-400">직접입력</span>
+                    <input id="custom-weight-input" type="number" min="0" max="100" step="0.5" value="5"
+                        oninput="onCustomWeightInput(this.value)"
+                        class="w-14 bg-transparent text-right text-sm font-bold text-emerald-400 focus:outline-none">
+                    <span class="text-xs text-slate-400">kg</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- 진행 게이지 바 -->
+        <div class="w-full bg-slate-900 rounded-full h-3.5 overflow-hidden border border-slate-800">
+            <div id="progress-bar" class="bg-emerald-500 h-3.5 transition-all duration-75" style="width: 0%"></div>
         </div>
-        <div class="bg-slate-800 p-3 sm:p-4 rounded-xl text-center border border-slate-700 shadow-md">
-            <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">현재 각도</span>
-            <div id="angle-val" class="text-2xl sm:text-3xl font-bold text-sky-400 mt-1">0°</div>
+
+        <!-- 웹캠 & 오버레이 캔버스 -->
+        <div id="video-container" class="relative w-full bg-black rounded-2xl overflow-hidden shadow-2xl aspect-[4/3] flex items-center justify-center border border-slate-800">
+            <div id="mirror-layer" class="relative w-full h-full">
+                <video id="input_video" class="w-full h-full block" autoplay muted playsinline></video>
+                <canvas id="output_canvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+            </div>
+
+            <!-- AI 상태 배지 -->
+            <div id="ai-badge" class="absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/85 text-black backdrop-blur">
+                AI 모델 준비 중...
+            </div>
+
+            <!-- 선택 무게 배지 -->
+            <div id="cam-weight-badge" class="absolute top-3 left-3 px-3 py-1 rounded-full text-xs font-bold bg-slate-900/80 text-emerald-300 border border-emerald-500/40 backdrop-blur">
+                5kg · +20P/회
+            </div>
+
+            <!-- 포인트 적립 팝업 레이어 -->
+            <div id="toast-layer" class="absolute inset-0 pointer-events-none"></div>
+
+            <!-- 로딩/오류 오버레이 -->
+            <div id="loading" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900 bg-opacity-85 p-4 text-center">
+                <div id="spinner" class="w-10 h-10 border-4 border-emerald-400 border-t-transparent rounded-full animate-spin"></div>
+                <p id="status-msg" class="mt-4 text-emerald-400 font-medium">카메라 연결 중...</p>
+            </div>
+        </div>
+
+        <!-- 하단 바로가기 버튼 -->
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-2xl p-3">
+            <div class="text-xs text-slate-300">
+                💡 모은 포인트로 <strong class="text-amber-400">QR코드</strong>를 찍어 프로틴을 할인받거나 무료 구매하세요!
+            </div>
+            <div class="flex gap-2">
+                <button onclick="openSyncQRModal()" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-400 text-slate-950 hover:bg-amber-300 transition">
+                    📱 내 포인트 QR 띄우기
+                </button>
+                <button onclick="switchTab('shop')" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition">
+                    🥤 프로틴 샵 가기
+                </button>
+            </div>
+        </div>
+    </main>
+
+    <!-- ==================== 2. 프로틴 스토어 섹션 ==================== -->
+    <main id="section-shop" class="hidden w-full max-w-2xl flex-col gap-4 mt-2">
+
+        <!-- QR에서 포인트 불러옴 안내 배너 -->
+        <div id="qr-import-banner" class="hidden bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 rounded-xl p-3 text-sm font-medium"></div>
+
+        <!-- 포인트 지갑 카드 -->
+        <section class="bg-gradient-to-br from-slate-900 to-slate-800 border border-amber-500/30 rounded-2xl p-4 shadow-lg">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <div class="text-xs font-semibold text-amber-300 uppercase">현재 사용 가능 포인트</div>
+                    <div class="flex items-baseline gap-2 mt-1">
+                        <span id="shop-points-val" class="text-4xl font-black text-amber-400">0 P</span>
+                        <span id="shop-won-val" class="text-sm text-slate-400">(최대 0원 할인)</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 mt-1">※ 1P = 10원 할인 · 운동 1회 완료 시 자동 적립됩니다.</p>
+                </div>
+                <div class="flex flex-col gap-1.5">
+                    <button onclick="openScannerModal()" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-sky-500 text-slate-950 hover:bg-sky-400 transition">
+                        📷 매장/상품 QR 스캔하기
+                    </button>
+                    <button onclick="openSyncQRModal()" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-700 text-white hover:bg-slate-600 transition">
+                        📱 모바일 연동 QR 생성
+                    </button>
+                </div>
+            </div>
+            <div class="flex items-center justify-end gap-2 mt-3 pt-2.5 border-t border-slate-700/60">
+                <button onclick="addDemoPoints(100)" class="text-[11px] px-2.5 py-1 rounded-md bg-slate-800 text-slate-300 border border-slate-700 hover:border-amber-400">
+                    +100P 테스트 적립
+                </button>
+                <button onclick="resetAllData()" class="text-[11px] px-2.5 py-1 rounded-md bg-slate-800 text-rose-400 border border-slate-700 hover:border-rose-400">
+                    기록 초기화
+                </button>
+            </div>
+        </section>
+
+        <!-- 프로틴 상품 리스트 -->
+        <section>
+            <h2 class="text-base font-bold text-slate-200 mb-2.5">🥤 프로틴 상품 (전액 포인트 구매 / 할인 결제)</h2>
+            <div id="product-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+        </section>
+
+        <!-- 최근 발급된 QR 쿠폰/구매 내역 -->
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <h3 class="text-sm font-bold text-slate-200 mb-2">🧾 최근 QR 구매 · 할인 내역</h3>
+            <div id="order-history" class="text-xs text-slate-400 space-y-2">
+                아직 구매 내역이 없습니다.
+            </div>
+        </section>
+    </main>
+
+    <!-- ==================== 3. 영수증 / QR 스캔 결과 전용 뷰 ==================== -->
+    <main id="section-receipt" class="hidden w-full max-w-md flex-col gap-4 mt-6">
+        <div class="bg-slate-900 border border-emerald-500/40 rounded-2xl p-6 text-center shadow-2xl">
+            <div id="receipt-badge" class="inline-block px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-500 text-slate-950 mb-3">
+                QR 인증 완료
+            </div>
+            <h2 id="receipt-title" class="text-2xl font-black text-white">상품명</h2>
+            <p class="text-xs text-slate-400 mt-1">매장 또는 키오스크에 아래 쿠폰 코드를 제시해 주세요.</p>
+
+            <div class="bg-slate-950 rounded-xl p-4 my-4 text-sm space-y-2 border border-slate-800 text-left">
+                <div class="flex justify-between"><span class="text-slate-400">정가</span><span id="r-orig" class="font-semibold">0원</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">사용 포인트</span><span id="r-used" class="font-bold text-amber-400">0 P</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">할인 금액</span><span id="r-disc" class="font-bold text-emerald-400">-0원</span></div>
+                <div class="border-t border-slate-800 pt-2 flex justify-between text-base">
+                    <span class="font-bold text-white">최종 결제 금액</span>
+                    <span id="r-final" class="font-black text-emerald-400">0원</span>
+                </div>
+            </div>
+
+            <div class="bg-slate-800 rounded-lg py-2 px-3 font-mono text-sm font-bold tracking-widest text-amber-300" id="r-code">
+                PRO-0000
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 mt-5">
+                <button onclick="exitReceipt('shop')" class="py-2.5 rounded-xl text-sm font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400">
+                    프로틴 스토어로
+                </button>
+                <button onclick="exitReceipt('workout')" class="py-2.5 rounded-xl text-sm font-bold bg-slate-800 text-white hover:bg-slate-700">
+                    운동 계속하기
+                </button>
+            </div>
+        </div>
+    </main>
+
+    <!-- ==================== 모달: 포인트 할인/구매 결제 설정 ==================== -->
+    <div id="checkout-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-5 shadow-2xl">
+            <div class="flex justify-between items-start mb-3">
+                <div>
+                    <span id="m-badge" class="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">프로틴</span>
+                    <h3 id="m-name" class="text-xl font-extrabold text-white mt-1">상품명</h3>
+                </div>
+                <button onclick="closeCheckoutModal()" class="text-slate-400 hover:text-white text-xl font-bold">&times;</button>
+            </div>
+
+            <div class="bg-slate-950 rounded-xl p-3.5 border border-slate-800 mb-4 space-y-2 text-sm">
+                <div class="flex justify-between">
+                    <span class="text-slate-400">상품 정가</span>
+                    <span id="m-orig-price" class="font-bold text-white">0원</span>
+                </div>
+                <div class="flex justify-between">
+                    <span class="text-slate-400">보유 포인트</span>
+                    <span id="m-my-points" class="font-bold text-amber-400">0 P</span>
+                </div>
+            </div>
+
+            <label class="block text-xs font-bold text-slate-300 mb-1.5">
+                사용할 포인트 선택 (1P = 10원 할인)
+            </label>
+            <input id="m-point-slider" type="range" min="0" max="0" step="10" value="0" oninput="updateCheckoutCalc()"
+                class="w-full accent-amber-400 cursor-pointer">
+
+            <div class="flex justify-between items-center mt-2 mb-4 gap-2">
+                <div class="flex gap-1.5">
+                    <button onclick="setModalPointsRatio(0)" class="px-2 py-1 rounded bg-slate-800 text-xs text-slate-300 hover:bg-slate-700">0P</button>
+                    <button onclick="setModalPointsRatio(0.5)" class="px-2 py-1 rounded bg-slate-800 text-xs text-slate-300 hover:bg-slate-700">50%</button>
+                    <button onclick="setModalPointsRatio(1)" class="px-2 py-1 rounded bg-amber-500/20 text-xs font-bold text-amber-300 hover:bg-amber-500/30">최대 사용</button>
+                </div>
+                <div class="text-sm font-bold text-amber-400">
+                    <span id="m-use-points">0</span> P 사용 (-<span id="m-discount-won">0</span>원)
+                </div>
+            </div>
+
+            <div class="bg-slate-800/80 rounded-xl p-3 flex justify-between items-center mb-4">
+                <span class="text-sm font-bold text-slate-200">최종 결제 금액</span>
+                <span id="m-final-price" class="text-2xl font-black text-emerald-400">0원</span>
+            </div>
+
+            <button id="m-confirm-btn" onclick="confirmPurchase()"
+                class="w-full py-3 rounded-xl font-extrabold text-slate-950 bg-emerald-500 hover:bg-emerald-400 transition">
+                포인트 적용 & QR 쿠폰 발급하기
+            </button>
         </div>
     </div>
 
-    <!-- 진행 게이지 바 -->
-    <div class="w-full max-w-2xl bg-slate-800 rounded-full h-4 mb-4 overflow-hidden border border-slate-700">
-        <div id="progress-bar" class="bg-emerald-500 h-4 transition-all duration-75" style="width: 0%"></div>
+    <!-- ==================== 모달: QR코드 출력 (연동 / 쿠폰 겸용) ==================== -->
+    <div id="qr-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-sm p-5 text-center shadow-2xl">
+            <h3 id="qr-modal-title" class="text-lg font-extrabold text-white">QR코드</h3>
+            <p id="qr-modal-desc" class="text-xs text-slate-400 mt-1 mb-4">스마트폰 카메라로 스캔하세요.</p>
+
+            <div class="bg-white p-3 rounded-2xl inline-block mx-auto shadow-inner">
+                <div id="qr-code-box"></div>
+            </div>
+
+            <div id="qr-modal-extra" class="mt-3 text-xs text-amber-300 font-semibold"></div>
+
+            <div class="flex gap-2 mt-4">
+                <a id="qr-direct-link" href="#" target="_blank" rel="noopener"
+                    class="flex-1 py-2.5 rounded-xl text-xs font-bold bg-slate-800 text-slate-200 hover:bg-slate-700">
+                    링크 바로 열기
+                </a>
+                <button onclick="closeQRModal()"
+                    class="flex-1 py-2.5 rounded-xl text-xs font-bold bg-emerald-500 text-slate-950 hover:bg-emerald-400">
+                    닫기
+                </button>
+            </div>
+        </div>
     </div>
 
-    <!-- 웹캠 및 투명 오버레이 캔버스 -->
-    <div id="video-container" class="relative w-full max-w-2xl bg-black rounded-2xl overflow-hidden shadow-2xl aspect-[4/3] flex items-center justify-center">
-        <div id="mirror-layer" class="relative w-full h-full">
-            <!-- 실제 영상이 화면에 직접 재생되므로 모바일에서도 정지되지 않음 -->
-            <video id="input_video" class="w-full h-full block" autoplay muted playsinline></video>
-            <!-- 관절 스켈레톤만 그리는 투명 캔버스 -->
-            <canvas id="output_canvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
-        </div>
+    <!-- ==================== 모달: 카메라 QR 스캐너 ==================== -->
+    <div id="scanner-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-4 text-center shadow-2xl">
+            <div class="flex justify-between items-center mb-2">
+                <h3 class="text-base font-extrabold text-sky-400">📷 프로틴 / 매장 QR코드 스캔</h3>
+                <button onclick="closeScannerModal()" class="text-slate-400 hover:text-white text-xl font-bold">&times;</button>
+            </div>
+            <p class="text-xs text-slate-400 mb-3">카메라에 QR코드를 비추면 자동으로 인식해 할인/구매창을 엽니다.</p>
 
-        <!-- AI 상태 배지 -->
-        <div id="ai-badge" class="absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/80 text-black backdrop-blur">
-            AI 모델 준비 중...
-        </div>
+            <div class="relative bg-black rounded-xl overflow-hidden aspect-[4/3] flex items-center justify-center">
+                <video id="scanner-video" class="w-full h-full object-cover" autoplay muted playsinline></video>
+                <canvas id="scanner-canvas" class="hidden"></canvas>
+                <div class="absolute inset-0 border-2 border-sky-400/50 m-10 rounded-xl pointer-events-none"></div>
+            </div>
 
-        <!-- 초기 카메라 로딩/오류 오버레이 -->
-        <div id="loading" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900 bg-opacity-85 p-4 text-center">
-            <div id="spinner" class="w-10 h-10 border-4 border-emerald-400 border-t-transparent rounded-full animate-spin"></div>
-            <p id="status-msg" class="mt-4 text-emerald-400 font-medium">카메라 연결 중...</p>
+            <p id="scanner-status" class="text-xs text-sky-300 mt-3">QR코드를 찾는 중...</p>
         </div>
     </div>
 
     <script>
+        // ================= 데이터 & 상태 관리 =================
+        const STORAGE_KEY = 'bicep_curl_protein_v1';
+        const PRODUCTS = [
+            { id: 'shake', name: '초코 프로틴 쉐이크 330ml', price: 3500, fullPoints: 350, desc: '단백질 25g · 운동 직후 빠른 흡수', badge: '인기' },
+            { id: 'bar', name: '크런치 프로틴 바', price: 2500, fullPoints: 250, desc: '단백질 20g · 저당 초코맛', badge: '간편' },
+            { id: 'wpc', name: 'WPC 유청 프로틴 1kg', price: 35000, fullPoints: 3500, desc: '단백질 80% · 데일리 보충제', badge: 'BEST' },
+            { id: 'wpi', name: '프리미엄 WPI 프로틴 2kg', price: 69000, fullPoints: 6900, desc: '유당 제거 분리유청 · 순도 90%', badge: '프리미엄' }
+        ];
+
+        let state = {
+            points: 0,
+            weightKg: 5,
+            totalVolume: 0,
+            orders: []
+        };
+
+        function loadState() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    state.points = Number(parsed.points) || 0;
+                    state.weightKg = Number(parsed.weightKg ?? 5);
+                    state.totalVolume = Number(parsed.totalVolume) || 0;
+                    state.orders = Array.isArray(parsed.orders) ? parsed.orders : [];
+                }
+            } catch (e) {}
+        }
+
+        function saveState() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            } catch (e) {}
+        }
+
+        function getPointsPerRep(weight) {
+            return 10 + Math.round((Number(weight) || 0) * 2);
+        }
+
+        // ================= DOM 요소 =================
         const containerEl = document.getElementById('video-container');
         const videoElement = document.getElementById('input_video');
         const canvasElement = document.getElementById('output_canvas');
@@ -75,178 +381,4 @@
         const loadingEl = document.getElementById('loading');
         const spinnerEl = document.getElementById('spinner');
         const statusMsgEl = document.getElementById('status-msg');
-        const aiBadgeEl = document.getElementById('ai-badge');
-
-        let counter = 0;
-        let stage = null;
-        const UP_ANGLE = 40;
-        const DOWN_ANGLE = 160;
-
-        // 효과음 (모바일 첫 터치 시 활성화)
-        let audioCtx = null;
-        function unlockAudio() {
-            try {
-                if (!audioCtx) {
-                    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-                }
-                if (audioCtx.state === 'suspended') {
-                    audioCtx.resume();
-                }
-            } catch (e) {}
-        }
-        window.addEventListener('touchstart', unlockAudio, { once: true });
-        window.addEventListener('click', unlockAudio, { once: true });
-
-        function playBeep() {
-            try {
-                if (!audioCtx) return;
-                if (audioCtx.state === 'suspended') audioCtx.resume();
-                const osc = audioCtx.createOscillator();
-                const gain = audioCtx.createGain();
-                osc.connect(gain);
-                gain.connect(audioCtx.destination);
-                osc.frequency.value = 880;
-                gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
-                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
-                osc.start();
-                osc.stop(audioCtx.currentTime + 0.15);
-            } catch (e) {}
-        }
-
-        function calculateAngle(a, b, c) {
-            const radians = Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(a.y - b.y, a.x - b.x);
-            let angle = Math.abs((radians * 180.0) / Math.PI);
-            if (angle > 180.0) angle = 360.0 - angle;
-            return angle;
-        }
-
-        function syncSize() {
-            const vw = videoElement.videoWidth;
-            const vh = videoElement.videoHeight;
-            if (vw && vh) {
-                containerEl.style.aspectRatio = `${vw} / ${vh}`;
-                if (canvasElement.width !== vw || canvasElement.height !== vh) {
-                    canvasElement.width = vw;
-                    canvasElement.height = vh;
-                }
-            }
-        }
-
-        function onResults(results) {
-            try {
-                aiBadgeEl.innerText = "AI 인식 중";
-                aiBadgeEl.className = "absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/85 text-black backdrop-blur";
-
-                syncSize();
-                canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
-
-                if (results.poseLandmarks) {
-                    const landmarks = results.poseLandmarks;
-                    const shoulder = landmarks[12];
-                    const elbow = landmarks[14];
-                    const wrist = landmarks[16];
-
-                    if (shoulder && elbow && wrist &&
-                        (shoulder.visibility ?? 1) > 0.5 &&
-                        (elbow.visibility ?? 1) > 0.5 &&
-                        (wrist.visibility ?? 1) > 0.5) {
-
-                        const angle = calculateAngle(shoulder, elbow, wrist);
-                        angleEl.innerText = `${Math.round(angle)}°`;
-
-                        let progress = ((DOWN_ANGLE - angle) / (DOWN_ANGLE - UP_ANGLE)) * 100;
-                        progress = Math.max(0, Math.min(100, progress));
-                        progressEl.style.width = `${progress}%`;
-
-                        if (angle > DOWN_ANGLE) {
-                            stage = "DOWN";
-                            stageEl.innerText = "DOWN";
-                            stageEl.className = "text-2xl sm:text-3xl font-bold text-amber-400 mt-1";
-                        }
-                        if (angle < UP_ANGLE && stage === "DOWN") {
-                            stage = "UP";
-                            counter++;
-                            counterEl.innerText = counter;
-                            stageEl.innerText = "UP";
-                            stageEl.className = "text-2xl sm:text-3xl font-bold text-emerald-400 mt-1";
-                            playBeep();
-                        }
-                    }
-
-                    if (typeof drawConnectors === 'function' && typeof POSE_CONNECTIONS !== 'undefined') {
-                        drawConnectors(canvasCtx, landmarks, POSE_CONNECTIONS, { color: '#00FFC8', lineWidth: 4 });
-                    }
-                    if (typeof drawLandmarks === 'function') {
-                        const targetPoints = [shoulder, elbow, wrist].filter(Boolean);
-                        if (targetPoints.length > 0) {
-                            drawLandmarks(canvasCtx, targetPoints, { color: '#FF0055', lineWidth: 2, radius: 6 });
-                        }
-                    }
-                }
-            } catch (e) {
-                console.error("onResults error:", e);
-            }
-        }
-
-        async function init() {
-            try {
-                // 1. 카메라 먼저 실행하여 화면이 즉시 움직이게 함
-                statusMsgEl.innerText = "카메라 권한 확인 및 연결 중...";
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    video: {
-                        facingMode: 'user',
-                        width: { ideal: 640 },
-                        height: { ideal: 480 }
-                    },
-                    audio: false
-                });
-
-                videoElement.srcObject = stream;
-                await videoElement.play();
-                syncSize();
-
-                // 카메라가 시작되면 즉시 로딩창 제거
-                loadingEl.style.display = 'none';
-
-                // 2. MediaPipe Pose 초기화 (모바일 호환 경량 모델: 0)
-                const pose = new Pose({
-                    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
-                });
-                pose.setOptions({
-                    modelComplexity: 0,
-                    smoothLandmarks: true,
-                    minDetectionConfidence: 0.5,
-                    minTrackingConfidence: 0.5
-                });
-                pose.onResults(onResults);
-
-                let isProcessing = false;
-                async function processFrame() {
-                    if (videoElement.readyState >= 2 && videoElement.videoWidth > 0 && !isProcessing) {
-                        isProcessing = true;
-                        try {
-                            await pose.send({ image: videoElement });
-                        } catch (err) {
-                            console.error("AI frame error:", err);
-                            aiBadgeEl.innerText = `AI 오류: ${err.message}`;
-                            aiBadgeEl.className = "absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold bg-rose-600 text-white";
-                        } finally {
-                            isProcessing = false;
-                        }
-                    }
-                    requestAnimationFrame(processFrame);
-                }
-
-                requestAnimationFrame(processFrame);
-            } catch (err) {
-                spinnerEl.style.display = 'none';
-                statusMsgEl.className = "mt-2 text-rose-400 font-medium text-sm";
-                statusMsgEl.innerText = `카메라 오류: ${err.name} - ${err.message}`;
-                console.error(err);
-            }
-        }
-
-        init();
-    </script>
-</body>
-</html>
+        const aiBadgeEl = document.getElementById('ai-
