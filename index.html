@@ -9,7 +9,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
     <!-- QR 생성 & 스캔 라이브러리 -->
-    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" crossorigin="anonymous"></script>
     <style>
         #mirror-layer {
@@ -330,6 +330,17 @@
     </div>
 
     <script>
+        // 예기치 못한 JS 오류가 나면 화면에 바로 표시
+        window.addEventListener('error', function (event) {
+            const msgEl = document.getElementById('status-msg');
+            const spinEl = document.getElementById('spinner');
+            if (spinEl) spinEl.style.display = 'none';
+            if (msgEl) {
+                msgEl.className = "mt-2 text-rose-400 font-medium text-sm";
+                msgEl.innerText = `스크립트 오류: ${event.message}`;
+            }
+        });
+
         // ================= 데이터 & 상태 관리 =================
         const STORAGE_KEY = 'bicep_curl_protein_v1';
         const PRODUCTS = [
@@ -381,4 +392,618 @@
         const loadingEl = document.getElementById('loading');
         const spinnerEl = document.getElementById('spinner');
         const statusMsgEl = document.getElementById('status-msg');
-        const aiBadgeEl = document.getElementById('ai-
+        const aiBadgeEl = document.getElementById('ai-badge');
+        const toastLayerEl = document.getElementById('toast-layer');
+
+        let counter = 0;
+        let stage = null;
+        const UP_ANGLE = 40;
+        const DOWN_ANGLE = 160;
+
+        // ================= UI 갱신 =================
+        function renderAllUI() {
+            document.getElementById('nav-points-badge').innerText = `${state.points.toLocaleString()}P`;
+            document.getElementById('workout-points-val').innerText = `${state.points.toLocaleString()} P`;
+            document.getElementById('shop-points-val').innerText = `${state.points.toLocaleString()} P`;
+            document.getElementById('shop-won-val').innerText = `(최대 ${(state.points * 10).toLocaleString()}원 할인)`;
+
+            const reward = getPointsPerRep(state.weightKg);
+            document.getElementById('custom-weight-input').value = state.weightKg;
+            document.getElementById('rep-reward-info').innerText = `(1회당 +${reward} P 적립)`;
+            document.getElementById('cam-weight-badge').innerText = `${state.weightKg}kg · +${reward}P/회`;
+            document.getElementById('total-volume-val').innerText = `${Math.round(state.totalVolume * 10) / 10} kg`;
+
+            document.querySelectorAll('.weight-btn').forEach(btn => {
+                const w = Number(btn.dataset.w);
+                if (w === Number(state.weightKg)) {
+                    btn.className = "weight-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 text-slate-950 border border-emerald-400";
+                } else {
+                    btn.className = "weight-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-300 border border-slate-700 hover:border-emerald-400";
+                }
+            });
+
+            renderProducts();
+            renderOrders();
+        }
+
+        function setWeight(kg) {
+            state.weightKg = Math.max(0, Number(kg) || 0);
+            saveState();
+            renderAllUI();
+        }
+
+        function onCustomWeightInput(val) {
+            const num = Math.max(0, Math.min(100, Number(val) || 0));
+            state.weightKg = num;
+            saveState();
+            renderAllUI();
+        }
+
+        function showPointToast(earned) {
+            const el = document.createElement('div');
+            el.className = 'point-toast-anim absolute left-1/2 top-1/2 px-4 py-2 rounded-full bg-amber-400 text-slate-950 font-black text-lg shadow-xl';
+            el.innerText = `+${earned} P 적립!`;
+            toastLayerEl.appendChild(el);
+            setTimeout(() => el.remove(), 1250);
+        }
+
+        // ================= 효과음 =================
+        let audioCtx = null;
+        function unlockAudio() {
+            try {
+                if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+            } catch (e) {}
+        }
+        window.addEventListener('touchstart', unlockAudio, { once: true });
+        window.addEventListener('click', unlockAudio, { once: true });
+
+        function playBeep() {
+            try {
+                if (!audioCtx) return;
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.frequency.value = 880;
+                gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.15);
+            } catch (e) {}
+        }
+
+        // ================= MediaPipe & 카메라 제어 =================
+        let poseInstance = null;
+        let workoutStream = null;
+        let workoutAnimId = null;
+        let isWorkoutActive = false;
+
+        function calculateAngle(a, b, c) {
+            const radians = Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(a.y - b.y, a.x - b.x);
+            let angle = Math.abs((radians * 180.0) / Math.PI);
+            if (angle > 180.0) angle = 360.0 - angle;
+            return angle;
+        }
+
+        function syncSize() {
+            const vw = videoElement.videoWidth;
+            const vh = videoElement.videoHeight;
+            if (vw && vh) {
+                containerEl.style.aspectRatio = `${vw} / ${vh}`;
+                if (canvasElement.width !== vw || canvasElement.height !== vh) {
+                    canvasElement.width = vw;
+                    canvasElement.height = vh;
+                }
+            }
+        }
+
+        function onResults(results) {
+            if (!isWorkoutActive) return;
+            try {
+                aiBadgeEl.innerText = "AI 인식 중";
+                aiBadgeEl.className = "absolute top-3 right-3 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/85 text-black backdrop-blur";
+
+                syncSize();
+                canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+                if (results.poseLandmarks) {
+                    const landmarks = results.poseLandmarks;
+                    const shoulder = landmarks[12];
+                    const elbow = landmarks[14];
+                    const wrist = landmarks[16];
+
+                    if (shoulder && elbow && wrist &&
+                        (shoulder.visibility ?? 1) > 0.5 &&
+                        (elbow.visibility ?? 1) > 0.5 &&
+                        (wrist.visibility ?? 1) > 0.5) {
+
+                        const angle = calculateAngle(shoulder, elbow, wrist);
+                        angleEl.innerText = `${Math.round(angle)}°`;
+
+                        let progress = ((DOWN_ANGLE - angle) / (DOWN_ANGLE - UP_ANGLE)) * 100;
+                        progress = Math.max(0, Math.min(100, progress));
+                        progressEl.style.width = `${progress}%`;
+
+                        if (angle > DOWN_ANGLE) {
+                            stage = "DOWN";
+                            stageEl.innerText = "DOWN";
+                            stageEl.className = "text-2xl font-bold text-amber-400 mt-1";
+                        }
+                        if (angle < UP_ANGLE && stage === "DOWN") {
+                            stage = "UP";
+                            counter++;
+                            counterEl.innerText = counter;
+                            stageEl.innerText = "UP";
+                            stageEl.className = "text-2xl font-bold text-emerald-400 mt-1";
+
+                            const earned = getPointsPerRep(state.weightKg);
+                            state.points += earned;
+                            state.totalVolume += Number(state.weightKg) || 0;
+                            saveState();
+                            renderAllUI();
+                            showPointToast(earned);
+                            playBeep();
+                        }
+                    }
+
+                    if (typeof drawConnectors === 'function' && typeof POSE_CONNECTIONS !== 'undefined') {
+                        drawConnectors(canvasCtx, landmarks, POSE_CONNECTIONS, { color: '#00FFC8', lineWidth: 4 });
+                    }
+                    if (typeof drawLandmarks === 'function') {
+                        const targetPoints = [shoulder, elbow, wrist].filter(Boolean);
+                        if (targetPoints.length > 0) {
+                            drawLandmarks(canvasCtx, targetPoints, { color: '#FF0055', lineWidth: 2, radius: 6 });
+                        }
+                    }
+                }
+            } catch (e) {
+                console.error("onResults error:", e);
+            }
+        }
+
+        async function startWorkoutCamera() {
+            if (isWorkoutActive) return;
+            isWorkoutActive = true;
+            loadingEl.style.display = 'flex';
+            spinnerEl.style.display = 'block';
+            statusMsgEl.className = "mt-4 text-emerald-400 font-medium";
+            statusMsgEl.innerText = "카메라 권한 확인 및 연결 중...";
+
+            try {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error("이 브라우저에서는 카메라 API를 지원하지 않습니다.");
+                }
+                workoutStream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+                    audio: false
+                });
+                if (!isWorkoutActive) {
+                    workoutStream.getTracks().forEach(t => t.stop());
+                    return;
+                }
+
+                videoElement.srcObject = workoutStream;
+                await videoElement.play();
+                syncSize();
+                loadingEl.style.display = 'none';
+
+                if (!poseInstance) {
+                    poseInstance = new Pose({
+                        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+                    });
+                    poseInstance.setOptions({
+                        modelComplexity: 0,
+                        smoothLandmarks: true,
+                        minDetectionConfidence: 0.5,
+                        minTrackingConfidence: 0.5
+                    });
+                    poseInstance.onResults(onResults);
+                }
+
+                let isProcessing = false;
+                async function processFrame() {
+                    if (!isWorkoutActive) return;
+                    if (videoElement.readyState >= 2 && videoElement.videoWidth > 0 && !isProcessing) {
+                        isProcessing = true;
+                        try {
+                            await poseInstance.send({ image: videoElement });
+                        } catch (err) {
+                            console.error("AI frame error:", err);
+                        } finally {
+                            isProcessing = false;
+                        }
+                    }
+                    if (isWorkoutActive) {
+                        workoutAnimId = requestAnimationFrame(processFrame);
+                    }
+                }
+                workoutAnimId = requestAnimationFrame(processFrame);
+            } catch (err) {
+                spinnerEl.style.display = 'none';
+                statusMsgEl.className = "mt-2 text-rose-400 font-medium text-sm";
+                statusMsgEl.innerText = `카메라 오류: ${err.name} - ${err.message}`;
+            }
+        }
+
+        function stopWorkoutCamera() {
+            isWorkoutActive = false;
+            if (workoutAnimId) {
+                cancelAnimationFrame(workoutAnimId);
+                workoutAnimId = null;
+            }
+            if (workoutStream) {
+                workoutStream.getTracks().forEach(t => t.stop());
+                workoutStream = null;
+            }
+            videoElement.srcObject = null;
+        }
+
+        // ================= 탭 전환 =================
+        function switchTab(tab) {
+            const secWorkout = document.getElementById('section-workout');
+            const secShop = document.getElementById('section-shop');
+            const secReceipt = document.getElementById('section-receipt');
+            const btnWorkout = document.getElementById('tab-btn-workout');
+            const btnShop = document.getElementById('tab-btn-shop');
+
+            secReceipt.classList.add('hidden');
+            secReceipt.classList.remove('flex');
+
+            if (tab === 'shop') {
+                stopWorkoutCamera();
+                secWorkout.classList.add('hidden');
+                secShop.classList.remove('hidden');
+                secShop.classList.add('flex');
+                btnShop.className = "px-3.5 py-2 rounded-lg text-sm font-bold bg-emerald-500 text-slate-950 transition flex items-center gap-1.5";
+                btnWorkout.className = "px-3.5 py-2 rounded-lg text-sm font-bold text-slate-300 hover:text-white transition";
+            } else {
+                secShop.classList.add('hidden');
+                secShop.classList.remove('flex');
+                secWorkout.classList.remove('hidden');
+                btnWorkout.className = "px-3.5 py-2 rounded-lg text-sm font-bold bg-emerald-500 text-slate-950 transition";
+                btnShop.className = "px-3.5 py-2 rounded-lg text-sm font-bold text-slate-300 hover:text-white transition flex items-center gap-1.5";
+                startWorkoutCamera();
+            }
+            renderAllUI();
+        }
+
+        // ================= 프로틴 스토어 & 결제/할인 =================
+        function renderProducts() {
+            const grid = document.getElementById('product-grid');
+            grid.innerHTML = PRODUCTS.map(p => {
+                const canFullBuy = state.points >= p.fullPoints;
+                return `
+                    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between gap-3">
+                        <div>
+                            <div class="flex items-center justify-between">
+                                <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">${p.badge}</span>
+                                <span class="text-xs font-bold text-amber-400">전액 ${p.fullPoints.toLocaleString()} P</span>
+                            </div>
+                            <h3 class="text-base font-extrabold text-white mt-2">${p.name}</h3>
+                            <p class="text-xs text-slate-400 mt-0.5">${p.desc}</p>
+                        </div>
+                        <div>
+                            <div class="text-lg font-black text-white mb-2.5">${p.price.toLocaleString()}원</div>
+                            <div class="flex gap-2">
+                                <button onclick="openCheckoutModal('${p.id}', true)"
+                                    ${canFullBuy ? '' : 'disabled'}
+                                    class="flex-1 py-2 rounded-xl text-xs font-extrabold transition ${canFullBuy ? 'bg-amber-400 text-slate-950 hover:bg-amber-300' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}">
+                                    ${canFullBuy ? '포인트 무료구매' : `${(p.fullPoints - state.points).toLocaleString()}P 부족`}
+                                </button>
+                                <button onclick="openCheckoutModal('${p.id}', false)"
+                                    class="flex-1 py-2 rounded-xl text-xs font-extrabold bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition">
+                                    할인 QR 결제
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderOrders() {
+            const box = document.getElementById('order-history');
+            if (!state.orders.length) {
+                box.innerHTML = '아직 구매 내역이 없습니다.';
+                return;
+            }
+            box.innerHTML = state.orders.slice(0, 5).map(o => `
+                <div class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                    <div>
+                        <div class="font-bold text-slate-200">${o.name} <span class="text-amber-400 font-mono">(${o.code})</span></div>
+                        <div class="text-[11px] text-slate-400">${o.used}P 사용 · 최종 ${o.finalPrice.toLocaleString()}원</div>
+                    </div>
+                    <button onclick="showOrderQR('${o.id}', ${o.used}, ${o.finalPrice}, '${o.code}')"
+                        class="px-2.5 py-1 rounded-lg bg-slate-800 text-emerald-300 font-bold hover:bg-slate-700">
+                        QR 보기
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        let activeProduct = null;
+        function openCheckoutModal(productId, fullBuyMode) {
+            const product = PRODUCTS.find(p => p.id === productId);
+            if (!product) return;
+            activeProduct = product;
+
+            const maxUsable = Math.min(state.points, product.fullPoints);
+            const slider = document.getElementById('m-point-slider');
+            slider.max = maxUsable;
+            slider.step = 10;
+            slider.value = fullBuyMode ? maxUsable : Math.floor(maxUsable / 10) * 10;
+
+            document.getElementById('m-badge').innerText = product.badge;
+            document.getElementById('m-name').innerText = product.name;
+            document.getElementById('m-orig-price').innerText = `${product.price.toLocaleString()}원`;
+            document.getElementById('m-my-points').innerText = `${state.points.toLocaleString()} P`;
+
+            updateCheckoutCalc();
+            document.getElementById('checkout-modal').classList.remove('hidden');
+        }
+
+        function closeCheckoutModal() {
+            document.getElementById('checkout-modal').classList.add('hidden');
+        }
+
+        function setModalPointsRatio(ratio) {
+            if (!activeProduct) return;
+            const maxUsable = Math.min(state.points, activeProduct.fullPoints);
+            const target = Math.floor((maxUsable * ratio) / 10) * 10;
+            document.getElementById('m-point-slider').value = target;
+            updateCheckoutCalc();
+        }
+
+        function updateCheckoutCalc() {
+            if (!activeProduct) return;
+            const used = Number(document.getElementById('m-point-slider').value) || 0;
+            const discountWon = Math.min(activeProduct.price, used * 10);
+            const finalPrice = Math.max(0, activeProduct.price - discountWon);
+
+            document.getElementById('m-use-points').innerText = used.toLocaleString();
+            document.getElementById('m-discount-won').innerText = discountWon.toLocaleString();
+            document.getElementById('m-final-price').innerText = finalPrice === 0 ? '0원 (무료!)' : `${finalPrice.toLocaleString()}원`;
+        }
+
+        function confirmPurchase() {
+            if (!activeProduct) return;
+            const used = Number(document.getElementById('m-point-slider').value) || 0;
+            if (used > state.points) {
+                alert('보유 포인트가 부족합니다.');
+                return;
+            }
+            const discountWon = Math.min(activeProduct.price, used * 10);
+            const finalPrice = Math.max(0, activeProduct.price - discountWon);
+            const code = 'PRO-' + Math.floor(1000 + Math.random() * 9000);
+
+            state.points -= used;
+            state.orders.unshift({
+                id: activeProduct.id,
+                name: activeProduct.name,
+                used,
+                finalPrice,
+                code,
+                at: new Date().toISOString()
+            });
+            saveState();
+            renderAllUI();
+            closeCheckoutModal();
+            showOrderQR(activeProduct.id, used, finalPrice, code);
+        }
+
+        // ================= QR 생성 모달 =================
+        function getBaseUrl() {
+            return `${window.location.origin}${window.location.pathname}`;
+        }
+
+        function renderQR(url, title, desc, extraText) {
+            const qrBox = document.getElementById('qr-code-box');
+            qrBox.innerHTML = '';
+            document.getElementById('qr-modal-title').innerText = title;
+            document.getElementById('qr-modal-desc').innerText = desc;
+            document.getElementById('qr-modal-extra').innerText = extraText || '';
+            document.getElementById('qr-direct-link').href = url;
+
+            if (typeof QRCode !== 'undefined') {
+                new QRCode(qrBox, {
+                    text: url,
+                    width: 200,
+                    height: 200,
+                    colorDark: '#0f172a',
+                    colorLight: '#ffffff',
+                    correctLevel: QRCode.CorrectLevel.M
+                });
+            } else {
+                qrBox.innerHTML = '<p class="text-rose-500 text-xs p-4">QR 라이브러리 로드 실패</p>';
+            }
+            document.getElementById('qr-modal').classList.remove('hidden');
+        }
+
+        function closeQRModal() {
+            document.getElementById('qr-modal').classList.add('hidden');
+        }
+
+        function openSyncQRModal() {
+            const url = `${getBaseUrl()}?tab=shop&pts=${state.points}`;
+            renderQR(
+                url,
+                '📱 스마트폰 프로틴 샵 QR',
+                '스마트폰으로 찍으면 현재 포인트가 담긴 프로틴 할인/구매 웹이 열립니다.',
+                `현재 포인트: ${state.points.toLocaleString()} P`
+            );
+        }
+
+        function showOrderQR(productId, used, finalPrice, code) {
+            const product = PRODUCTS.find(p => p.id === productId);
+            const url = `${getBaseUrl()}?tab=receipt&id=${productId}&used=${used}&final=${finalPrice}&code=${code}`;
+            renderQR(
+                url,
+                finalPrice === 0 ? '🎉 포인트 무료 교환 QR' : '🏷️ 포인트 할인 결제 QR',
+                `${product ? product.name : '프로틴'} 쿠폰입니다. 스캔 시 확인증이 열립니다.`,
+                `코드: ${code} · 최종 결제: ${finalPrice.toLocaleString()}원`
+            );
+        }
+
+        // ================= 카메라 QR 스캐너 =================
+        let scannerStream = null;
+        let scannerAnimId = null;
+        let isScannerOpen = false;
+
+        async function openScannerModal() {
+            isScannerOpen = true;
+            document.getElementById('scanner-modal').classList.remove('hidden');
+            const statusEl = document.getElementById('scanner-status');
+            statusEl.innerText = '카메라 여는 중...';
+
+            try {
+                scannerStream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: 'environment' },
+                    audio: false
+                });
+                const sVideo = document.getElementById('scanner-video');
+                const sCanvas = document.getElementById('scanner-canvas');
+                const sCtx = sCanvas.getContext('2d');
+                sVideo.srcObject = scannerStream;
+                await sVideo.play();
+                statusEl.innerText = 'QR코드를 사각형 안에 맞춰주세요.';
+
+                function tick() {
+                    if (!isScannerOpen) return;
+                    if (sVideo.readyState === sVideo.HAVE_ENOUGH_DATA && typeof jsQR !== 'undefined') {
+                        sCanvas.width = sVideo.videoWidth;
+                        sCanvas.height = sVideo.videoHeight;
+                        sCtx.drawImage(sVideo, 0, 0, sCanvas.width, sCanvas.height);
+                        const imgData = sCtx.getImageData(0, 0, sCanvas.width, sCanvas.height);
+                        const code = jsQR(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'dontInvert' });
+                        if (code && code.data) {
+                            handleScannedQR(code.data);
+                            return;
+                        }
+                    }
+                    scannerAnimId = requestAnimationFrame(tick);
+                }
+                scannerAnimId = requestAnimationFrame(tick);
+            } catch (err) {
+                statusEl.innerText = `카메라를 열 수 없습니다: ${err.message}`;
+            }
+        }
+
+        function closeScannerModal() {
+            isScannerOpen = false;
+            if (scannerAnimId) {
+                cancelAnimationFrame(scannerAnimId);
+                scannerAnimId = null;
+            }
+            if (scannerStream) {
+                scannerStream.getTracks().forEach(t => t.stop());
+                scannerStream = null;
+            }
+            document.getElementById('scanner-video').srcObject = null;
+            document.getElementById('scanner-modal').classList.add('hidden');
+        }
+
+        function handleScannedQR(data) {
+            closeScannerModal();
+            try {
+                const found = PRODUCTS.find(p => data.includes(p.id));
+                if (found) {
+                    openCheckoutModal(found.id, false);
+                    return;
+                }
+                if (data.startsWith('http://') || data.startsWith('https://')) {
+                    if (data.includes('tab=receipt')) {
+                        window.location.href = data;
+                        return;
+                    }
+                }
+            } catch (e) {}
+            alert(`QR 인식 완료!\n내용: ${data}\n\n보유 포인트로 프로틴 할인을 적용해 보세요.`);
+            openCheckoutModal(PRODUCTS[0].id, false);
+        }
+
+        // ================= 영수증 / 데모 유틸 =================
+        function showReceiptView(params) {
+            stopWorkoutCamera();
+            document.getElementById('section-workout').classList.add('hidden');
+            document.getElementById('section-shop').classList.add('hidden');
+            const secReceipt = document.getElementById('section-receipt');
+            secReceipt.classList.remove('hidden');
+            secReceipt.classList.add('flex');
+
+            const id = params.get('id') || 'shake';
+            const product = PRODUCTS.find(p => p.id === id) || PRODUCTS[0];
+            const used = Number(params.get('used')) || 0;
+            const finalPrice = Number(params.get('final') ?? product.price);
+            const code = params.get('code') || 'PRO-TEST';
+            const disc = Math.min(product.price, used * 10);
+
+            document.getElementById('receipt-badge').innerText = finalPrice === 0 ? '🎉 포인트 전액 구매 완료' : '🏷️ 포인트 할인 적용 완료';
+            document.getElementById('receipt-title').innerText = product.name;
+            document.getElementById('r-orig').innerText = `${product.price.toLocaleString()}원`;
+            document.getElementById('r-used').innerText = `${used.toLocaleString()} P`;
+            document.getElementById('r-disc').innerText = `-${disc.toLocaleString()}원`;
+            document.getElementById('r-final').innerText = finalPrice === 0 ? '0원 (무료)' : `${finalPrice.toLocaleString()}원`;
+            document.getElementById('r-code').innerText = code;
+        }
+
+        function exitReceipt(targetTab) {
+            window.history.replaceState({}, '', getBaseUrl());
+            switchTab(targetTab);
+        }
+
+        function addDemoPoints(amount) {
+            state.points += amount;
+            saveState();
+            renderAllUI();
+        }
+
+        function resetAllData() {
+            if (!confirm('적립된 포인트와 구매 내역을 모두 초기화할까요?')) return;
+            state.points = 0;
+            state.totalVolume = 0;
+            state.orders = [];
+            counter = 0;
+            counterEl.innerText = '0';
+            saveState();
+            renderAllUI();
+        }
+
+        // ================= 초기 실행 =================
+        (function bootstrap() {
+            try {
+                loadState();
+                const params = new URLSearchParams(window.location.search);
+                const tab = params.get('tab');
+
+                if (tab === 'receipt') {
+                    renderAllUI();
+                    showReceiptView(params);
+                    return;
+                }
+
+                if (tab === 'shop') {
+                    if (params.has('pts')) {
+                        const imported = Math.max(0, parseInt(params.get('pts'), 10) || 0);
+                        state.points = imported;
+                        saveState();
+                        const banner = document.getElementById('qr-import-banner');
+                        banner.innerText = `📱 QR코드에서 ${imported.toLocaleString()} P를 불러왔습니다! 원하는 프로틴을 선택해 할인/구매해 보세요.`;
+                        banner.classList.remove('hidden');
+                    }
+                    switchTab('shop');
+                    return;
+                }
+
+                renderAllUI();
+                startWorkoutCamera();
+            } catch (err) {
+                spinnerEl.style.display = 'none';
+                statusMsgEl.className = "mt-2 text-rose-400 font-medium text-sm";
+                statusMsgEl.innerText = `초기화 오류: ${err.message}`;
+            }
+        })();
+    </script>
+</body>
+</html>
